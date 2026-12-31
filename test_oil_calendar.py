@@ -17,6 +17,7 @@ from official_announcements import (
     _parse_standard_changes,
     _parse_status,
     _parse_temporary_actual,
+    merge_official_rows,
 )
 
 
@@ -248,6 +249,31 @@ class AnnouncementParserTests(unittest.TestCase):
             official_announcements._NDRC_OIL_CACHE = None
             result = get_ndrc_oil_announcements()
         self.assertIn('2027-01-08', result)
+
+    def test_same_date_control_and_final_merge(self):
+        rows = [
+            {
+                'title': '国家对成品油价格采取临时调控措施',
+                'url': 'https://ndrc/control',
+                'description': '调控后实际上调1160元 1115元',
+            },
+            {
+                'title': '2026年3月23日国内成品油价格调整',
+                'url': 'https://ndrc/final',
+                'description': '自3月23日24时起，国内汽、柴油价格每吨分别上涨1160元和1115元',
+            },
+            {
+                'title': '国家对成品油价格采取临时调控措施',
+                'url': 'https://ndrc/control',
+                'description': '调控后实际上调1160元 1115元',
+            },
+        ]
+        result = merge_official_rows(rows)
+        self.assertEqual(result['status'], 'confirmed_temporary_control')
+        self.assertEqual(result['selected_url'], 'https://ndrc/final')
+        self.assertEqual(result['gasoline_change'], 1160.0)
+        self.assertEqual(result['diesel_change'], 1115.0)
+        self.assertEqual(len(result['official_announcements']), 2)
 
 
 class FailureSafetyTests(unittest.TestCase):

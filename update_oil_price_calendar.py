@@ -348,6 +348,10 @@ def load_state():
         seen_dates.add(window_date)
         if not isinstance(window['cycle_number'], int):
             raise ValueError('State cycle_number must be an integer')
+        if 'official_announcements' in window and not isinstance(window['official_announcements'], list):
+            raise ValueError('State official_announcements must be a list')
+        if 'selected_url' in window and window['selected_url'] is not None and not isinstance(window['selected_url'], str):
+            raise ValueError('State selected_url must be a string or null')
     return state
 
 
@@ -394,6 +398,8 @@ def update_pending_windows(state, today):
                 'effective_time': result['effective_time'],
                 'gasoline_change': result['gasoline_change'],
                 'diesel_change': result['diesel_change'],
+                'official_announcements': result.get('official_announcements', []),
+                'selected_url': result.get('selected_url'),
             })
             changed = True
     return changed
@@ -452,7 +458,7 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         uid=uid,
         sequence=sequence,
         last_modified=last_modified,
-        url=window.get('announcement_url'),
+        url=window.get('selected_url') or window.get('announcement_url'),
     ))
 
 
@@ -527,21 +533,9 @@ def add_confirmed_2026_events(cal):
             continue
         status = confirmed.get(event_date, 'pending')
         official_rows = official_announcements.get(event_date.isoformat(), [])
-        official = official_rows[0] if official_rows else None
-        if event_date == date(2026, 3, 23):
-            official = next(
-                (
-                    row
-                    for row in official_rows
-                    if '临时调控' in row['title']
-                ),
-                official,
-            )
-        official_amounts = (
-            _parse_official_description(official['description'])
-            if official
-            else (None, None)
-        )
+        from official_announcements import merge_official_rows
+        merged = merge_official_rows(official_rows)
+        official_amounts = (merged['gasoline_change'], merged['diesel_change'])
         if official_amounts[0] is not None:
             amounts[event_date] = official_amounts
         cal.subcomponents.remove(event)
@@ -585,7 +579,7 @@ def add_confirmed_2026_events(cal):
             uid=f'oil-adjustment-{event_date:%Y%m%d}@0x973.calendars',
             sequence=sequence,
             last_modified=datetime(2026, event_date.month, event_date.day, tzinfo=TIME_ZONE),
-            url=official['url'] if official else None,
+            url=merged['selected_url'],
         ))
 
 

@@ -197,6 +197,93 @@ def _parse_official_description(text):
     return None, None
 
 
+def merge_official_rows(rows):
+    if not rows:
+        return {
+            'status': 'pending',
+            'source': '国家发改委官方公告',
+            'announcement_url': None,
+            'announcement_title': None,
+            'effective_time': None,
+            'gasoline_change': None,
+            'diesel_change': None,
+            'official_announcements': [],
+            'selected_url': None,
+            'error': None,
+        }
+    classified = []
+    seen = set()
+    for row in rows:
+        title = row.get('title', '')
+        body = row.get('description', '')
+        url = row.get('url', '')
+        key = (title, url)
+        if key in seen:
+            continue
+        seen.add(key)
+        if '临时调控' in title or '实施调控' in title or '继续实施调控' in title or '再次实施调控' in title:
+            role = 'control_explanation'
+        elif '不作调整' in title:
+            role = 'no_adjustment'
+        elif '按机制调整' in title:
+            role = 'standard_adjustment'
+        elif '国内成品油价格调整' in title or '国内成品油价格下调' in title:
+            role = 'final_adjustment'
+        else:
+            role = 'other'
+        classified.append({
+            'role': role,
+            'title': title,
+            'url': url,
+            'description': body,
+        })
+    control = next((row for row in classified if row['role'] == 'control_explanation'), None)
+    final = next((row for row in classified if row['role'] == 'final_adjustment'), None)
+    standard = next((row for row in classified if row['role'] == 'standard_adjustment'), None)
+    no_adjustment = next((row for row in classified if row['role'] == 'no_adjustment'), None)
+    if control:
+        status = 'confirmed_temporary_control'
+        selected = final or control
+    elif final:
+        status = 'confirmed_adjustment'
+        selected = final
+    elif standard:
+        status = 'confirmed_adjustment'
+        selected = standard
+    elif no_adjustment:
+        status = 'confirmed_no_adjustment'
+        selected = no_adjustment
+    else:
+        return {
+            'status': 'pending',
+            'source': '国家发改委官方公告',
+            'announcement_url': None,
+            'announcement_title': None,
+            'effective_time': None,
+            'gasoline_change': None,
+            'diesel_change': None,
+            'official_announcements': classified,
+            'selected_url': None,
+            'error': None,
+        }
+    amount_source = final or control or standard or selected
+    gasoline_change, diesel_change = _parse_official_description(amount_source['description'])
+    if status == 'confirmed_no_adjustment':
+        gasoline_change, diesel_change = None, None
+    return {
+        'status': status,
+        'source': '国家发改委官方公告',
+        'announcement_url': selected['url'],
+        'announcement_title': selected['title'],
+        'effective_time': _parse_effective_time(selected['title'], selected['description']),
+        'gasoline_change': gasoline_change,
+        'diesel_change': diesel_change,
+        'official_announcements': classified,
+        'selected_url': selected['url'],
+        'error': None,
+    }
+
+
 def get_ndrc_oil_announcements():
     global _NDRC_OIL_CACHE
     if _NDRC_OIL_CACHE is not None:
@@ -279,31 +366,9 @@ def check_window(window_date):
     ]
     official_rows = get_ndrc_oil_announcements().get(window_date.isoformat(), [])
     if official_rows:
-        official = official_rows[0]
-        if window_date == date(2026, 3, 23):
-            official = next(
-                (
-                    row
-                    for row in official_rows
-                    if '临时调控' in row['title']
-                ),
-                official,
-            )
-        title = official['title']
-        body = official['description']
-        status = _parse_status(title, body)
-        gasoline_change, diesel_change = _parse_official_description(body)
-        if status != 'pending':
-            return {
-                'status': status,
-                'source': '国家发改委官方公告',
-                'announcement_url': official['url'],
-                'announcement_title': title,
-                'effective_time': _parse_effective_time(title, body),
-                'gasoline_change': gasoline_change,
-                'diesel_change': diesel_change,
-                'error': None,
-            }
+        merged = merge_official_rows(official_rows)
+        if merged['status'] != 'pending':
+            return merged
     try:
         official_candidates = {}
         for query in queries:
