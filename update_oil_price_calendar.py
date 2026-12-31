@@ -15,6 +15,7 @@ max_supported_year = max(holidays.keys()).year
 TIME_ZONE = ZoneInfo('Asia/Shanghai')
 OUTPUT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oil_price_adjustment.ics')
 API_URL = 'https://v2.xxapi.cn/api/oilPrice'
+SINOPEC_SOURCE_URL = 'https://cx.sinopecsales.com/yjkqiantai/'
 SINOPEC_PAGE_URL = 'https://cx.sinopecsales.com/yjkqiantai/core/main'
 SINOPEC_DATA_URL = 'https://cx.sinopecsales.com/yjkqiantai/data'
 API_HEADERS = {
@@ -152,7 +153,7 @@ def get_sinopec_92oil_price(region_names):
             'priceChange': change,
             'date': effective_date.isoformat(),
             'source': '中石化官方油价页面',
-            'source_url': SINOPEC_PAGE_URL,
+            'source_url': SINOPEC_SOURCE_URL,
         }
     return result
 
