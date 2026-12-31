@@ -144,8 +144,8 @@ class PlannedWindowTests(unittest.TestCase):
             ) == '2026-06-05'
         )
         self.assertEqual(str(event['SUMMARY']), '油价调整（已确认）')
-        self.assertIn('汽油变化-525.0元/吨', str(event['DESCRIPTION']))
-        self.assertIn('柴油变化-505.0元/吨', str(event['DESCRIPTION']))
+        self.assertIn('汽油-525元/吨', str(event['DESCRIPTION']))
+        self.assertIn('柴油-505元/吨', str(event['DESCRIPTION']))
 
     def test_confirmed_2026_0323_temporary_control_amounts(self):
         zone = ZoneInfo('Asia/Shanghai')
@@ -164,8 +164,8 @@ class PlannedWindowTests(unittest.TestCase):
             ) == '2026-03-24'
         )
         self.assertEqual(str(event['SUMMARY']), '油价临时调控（已确认）')
-        self.assertIn('汽油实际变化1160.0元/吨', str(event['DESCRIPTION']))
-        self.assertIn('柴油实际变化1115.0元/吨', str(event['DESCRIPTION']))
+        self.assertIn('汽油实际+1160元/吨', str(event['DESCRIPTION']))
+        self.assertIn('柴油实际+1115元/吨', str(event['DESCRIPTION']))
 
 
 class AnnouncementParserTests(unittest.TestCase):

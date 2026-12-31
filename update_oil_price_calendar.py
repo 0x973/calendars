@@ -186,6 +186,7 @@ def new_event(
     uid,
     sequence=0,
     last_modified=None,
+    url=None,
 ):
     event = Event()
     event.add('uid', uid)
@@ -193,6 +194,8 @@ def new_event(
     event.add('sequence', sequence)
     if last_modified:
         event.add('last-modified', last_modified)
+    if url:
+        event.add('url', url)
     event.add('summary', summary)
     event.add('dtstart', dtstart)
     event.add('dtend', dtend)
@@ -274,7 +277,6 @@ def add_today_oil_price_event(cal, datas, regions, sequence=0):
             )
     lines.append(f"数据日期：{data_date.isoformat()}")
     lines.append(f"数据来源：{datas[regions[0]].get('source', '未知')}")
-    lines.append(f"来源链接：{datas[regions[0]].get('source_url', '')}")
     description = "\n".join(lines)
     event = new_event(
         summary,
@@ -284,6 +286,7 @@ def add_today_oil_price_event(cal, datas, regions, sequence=0):
         uid=f'oil-price-{today:%Y%m%d}@0x973.calendars',
         sequence=sequence,
         last_modified=datetime.combine(data_date, datetime.min.time(), tzinfo=TIME_ZONE),
+        url=datas[regions[0]].get('source_url'),
     )
     cal.add_component(event)
 
@@ -385,10 +388,10 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
     last_modified = None
     if status == 'pending':
         summary = '油价调价窗口（预计）'
-        description = f'2027年第{cycle_number}个计划调价窗口，等待国家发改委公告确认'
+        description = f'2027年第{cycle_number}个计划窗口；待官方确认'
     elif status == 'confirmed_no_adjustment':
         summary = '调价搁浅（已确认）'
-        description = f'2027年第{cycle_number}个调价窗口，国家发改委确认不作调整'
+        description = f'2027年第{cycle_number}个窗口；官方确认不作调整'
         sequence = 1
         last_modified = (
             datetime.fromisoformat(window['last_checked_at'])
@@ -397,7 +400,7 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         )
     elif status == 'confirmed_temporary_control':
         summary = '油价临时调控（已确认）'
-        description = f'2027年第{cycle_number}个调价窗口，国家发改委确认临时调控'
+        description = f'2027年第{cycle_number}个窗口；官方确认临时调控'
         sequence = 1
         last_modified = (
             datetime.fromisoformat(window['last_checked_at'])
@@ -406,7 +409,7 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         )
     else:
         summary = '油价调整（已确认）'
-        description = f'2027年第{cycle_number}个调价窗口，国家发改委确认实际调整'
+        description = f'2027年第{cycle_number}个窗口；官方确认实际调整'
         sequence = 1
         last_modified = (
             datetime.fromisoformat(window['last_checked_at'])
@@ -418,13 +421,9 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
             dtstart = effective.date()
             dtend = dtstart + timedelta(days=1)
         if window.get('gasoline_change') is not None:
-            description += f'\n汽油变化{window["gasoline_change"]}元/吨'
+            description += f'\n汽油{window["gasoline_change"]:+g}元/吨'
         if window.get('diesel_change') is not None:
-            description += f'\n柴油变化{window["diesel_change"]}元/吨'
-    if window.get('source'):
-        description += f'\n来源：{window["source"]}'
-    if window.get('announcement_url'):
-        description += f'\n公告：{window["announcement_url"]}'
+            description += f'\n柴油{window["diesel_change"]:+g}元/吨'
     uid = f'oil-window-{window_date:%Y%m%d}@0x973.calendars'
     cal.add_component(new_event(
         summary,
@@ -434,6 +433,7 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         uid=uid,
         sequence=sequence,
         last_modified=last_modified,
+        url=window.get('announcement_url'),
     ))
 
 
@@ -530,37 +530,34 @@ def add_confirmed_2026_events(cal):
         event_dtend = event_date + timedelta(days=1)
         if status == 'pending':
             summary = '油价调价窗口（待核实）'
-            description = '该窗口的官方公告尚未核实，不能确认是否实际调整'
+            description = '该窗口官方公告待核实'
             sequence = 0
         elif status == 'confirmed_no_adjustment':
             summary = '调价搁浅（已确认）'
-            description = '国家发改委确认本次汽油、柴油不作调整'
+            description = '官方确认：本次不作调整'
             sequence = 1
         elif status == 'confirmed_temporary_control':
             summary = '油价临时调控（已确认）'
-            description = '国家发改委确认本次临时调控'
+            description = '官方确认临时调控'
             sequence = 1
             event_dtstart = event_date + timedelta(days=1)
             event_dtend = event_dtstart + timedelta(days=1)
             gasoline, diesel = amounts.get(event_date, (None, None))
             if gasoline is not None:
-                description += f'\n汽油实际变化{gasoline}元/吨'
+                description += f'\n汽油实际{gasoline:+g}元/吨'
             if diesel is not None:
-                description += f'\n柴油实际变化{diesel}元/吨'
+                description += f'\n柴油实际{diesel:+g}元/吨'
         else:
             summary = '油价调整（已确认）'
-            description = '国家发改委确认本次实际调整'
+            description = '官方确认实际调整'
             sequence = 1
             event_dtstart = event_date + timedelta(days=1)
             event_dtend = event_dtstart + timedelta(days=1)
             gasoline, diesel = amounts.get(event_date, (None, None))
             if gasoline is not None:
-                description += f'\n汽油变化{gasoline}元/吨'
+                description += f'\n汽油{gasoline:+g}元/吨'
             if diesel is not None:
-                description += f'\n柴油变化{diesel}元/吨'
-        if official:
-            description += f"\n来源：国家发改委官方公告"
-            description += f"\n公告：{official['url']}"
+                description += f'\n柴油{diesel:+g}元/吨'
         cal.add_component(new_event(
             summary,
             event_dtstart,
@@ -569,6 +566,7 @@ def add_confirmed_2026_events(cal):
             uid=f'oil-adjustment-{event_date:%Y%m%d}@0x973.calendars',
             sequence=sequence,
             last_modified=datetime(2026, event_date.month, event_date.day, tzinfo=TIME_ZONE),
+            url=official['url'] if official else None,
         ))
 
 
@@ -584,7 +582,7 @@ def replace_future_events_with_planned_windows(cal):
                 '油价调价窗口（预计）',
                 event_date,
                 event_date + timedelta(days=1),
-                f'{event_date.year}年预计调价窗口，等待国家发改委公告确认',
+                f'{event_date.year}年预计窗口；待官方确认',
                 uid=f'oil-window-{event_date:%Y%m%d}@0x973.calendars',
             ))
 
