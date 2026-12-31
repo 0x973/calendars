@@ -7,7 +7,7 @@ from unittest.mock import patch
 import requests
 from zoneinfo import ZoneInfo
 
-from icalendar import Calendar
+from icalendar import Calendar, Event
 
 import update_oil_price_calendar as calendar_program
 from official_announcements import (
@@ -88,6 +88,12 @@ class PlannedWindowTests(unittest.TestCase):
             datetime(2024, 1, 3, tzinfo=zone),
             2026,
         )
+        synthetic = Event()
+        synthetic.add('summary', '油价调整')
+        synthetic.add('dtstart', date(2026, 1, 19))
+        synthetic.add('dtend', date(2026, 1, 20))
+        synthetic.add('description', 'synthetic')
+        cal.add_component(synthetic)
         calendar_program.add_confirmed_2026_events(cal)
         event = next(
             event
@@ -96,7 +102,7 @@ class PlannedWindowTests(unittest.TestCase):
                 event['DTSTART'].dt.isoformat()
                 if isinstance(event['DTSTART'].dt, date)
                 else event['DTSTART'].dt.date().isoformat()
-            ) == '2026-01-20'
+            ) == '2026-01-19'
         )
         self.assertEqual(str(event['SUMMARY']), '油价调价窗口（待核实）')
         self.assertEqual(str(event['STATUS']), 'TENTATIVE')
@@ -137,8 +143,28 @@ class PlannedWindowTests(unittest.TestCase):
             ) == '2026-06-05'
         )
         self.assertEqual(str(event['SUMMARY']), '油价调整（已确认）')
-        self.assertIn('汽油下调525元/吨', str(event['DESCRIPTION']))
-        self.assertIn('柴油下调505元/吨', str(event['DESCRIPTION']))
+        self.assertIn('汽油变化-525.0元/吨', str(event['DESCRIPTION']))
+        self.assertIn('柴油变化-505.0元/吨', str(event['DESCRIPTION']))
+
+    def test_confirmed_2026_0323_temporary_control_amounts(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2026,
+        )
+        calendar_program.add_confirmed_2026_events(cal)
+        event = next(
+            event
+            for event in cal.walk('VEVENT')
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2026-03-24'
+        )
+        self.assertEqual(str(event['SUMMARY']), '油价临时调控（已确认）')
+        self.assertIn('汽油实际变化1160.0元/吨', str(event['DESCRIPTION']))
+        self.assertIn('柴油实际变化1115.0元/吨', str(event['DESCRIPTION']))
 
 
 class AnnouncementParserTests(unittest.TestCase):

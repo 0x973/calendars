@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import requests
@@ -7,10 +8,16 @@ from bs4 import BeautifulSoup
 
 CCTV_SEARCH_URL = 'https://search.cctv.com/search.php'
 NDRC_SEARCH_URL = 'https://search.ndrc.gov.cn/s'
+NDRC_API_URL = 'https://sogw.ndrc.gov.cn/apiservice/s'
+NDRC_SEARCH_PAGE_URL = 'https://so.ndrc.gov.cn/s?q=1&database=&siteCode=bm04000007&qt=%E6%B2%B9%E4%BB%B7&ssl=1'
+NDRC_WORD_TOKEN = 'ca4fe767210de6e014288386945094d7'
+NDRC_SUID = '5342582767ca4cfb074c4af4d54583d3'
+NDRC_TIMESTAMP = '1798750208437'
 CCTV_HEADERS = {
     'User-Agent': 'Mozilla/5.0',
     'Accept': 'text/html,application/xhtml+xml',
 }
+_NDRC_OIL_CACHE = None
 
 
 def _fetch(url, timeout=8):
@@ -62,9 +69,35 @@ def _extract_ndrc_candidates(html):
     return candidates
 
 
+def _extract_ndrc_token(html):
+    match = re.search(
+        r"initPubProperty\(\s*'bm04000007'.*?"
+        r"'([0-9,]+)'\.replace\(/,/g,\s*\"\"\).*?"
+        r"'([0-9a-f]{32})',\s*"
+        r"'([0-9a-f]{32})',.*?"
+        r"'https://sogw\.ndrc\.gov\.cn/apiservice/'.*?"
+        r"'([0-9a-f]{32})'\s*\)",
+        html,
+        re.DOTALL,
+    )
+    if not match:
+        return None
+    return {
+        'timestamp': match.group(1).replace(',', ''),
+        'word_token': match.group(2),
+        'tab_token': match.group(3),
+        'suid': match.group(4),
+    }
+
+
 def _parse_status(title, body):
     text = f'{title}\n{body}'
-    if '临时调控' in text:
+    if (
+        '临时调控' in text
+        or '实施调控' in text
+        or '继续实施调控' in text
+        or '再次实施调控' in text
+    ):
         return 'confirmed_temporary_control'
     if '不作调整' in text or '不作价格调整' in text:
         return 'confirmed_no_adjustment'
@@ -136,6 +169,107 @@ def _parse_temporary_actual(text):
     return None, None
 
 
+def _parse_official_description(text):
+    actual = re.search(
+        r'调控后实际上调(\d+(?:\.\d+)?)元.?(\d+(?:\.\d+)?)元',
+        text,
+    )
+    if actual:
+        return float(actual.group(1)), float(actual.group(2))
+    standard = re.search(
+        r'汽.{0,12}柴油.{0,40}分别(?:上调|下调|上涨)(\d+(?:\.\d+)?)元.?(\d+(?:\.\d+)?)元',
+        text,
+    )
+    if standard:
+        gasoline = float(standard.group(1))
+        diesel = float(standard.group(2))
+        if '下调' in standard.group(0):
+            gasoline = -gasoline
+            diesel = -diesel
+        return gasoline, diesel
+    equal = re.search(
+        r'汽.{0,12}柴油.{0,40}均上涨(\d+(?:\.\d+)?)元',
+        text,
+    )
+    if equal:
+        value = float(equal.group(1))
+        return value, value
+    return None, None
+
+
+def get_ndrc_oil_announcements():
+    global _NDRC_OIL_CACHE
+    if _NDRC_OIL_CACHE is not None:
+        return _NDRC_OIL_CACHE
+    result = {}
+    token = {
+        'timestamp': NDRC_TIMESTAMP,
+        'word_token': NDRC_WORD_TOKEN,
+        'suid': NDRC_SUID,
+    }
+    try:
+        search_html = requests.get(
+            NDRC_SEARCH_PAGE_URL,
+            headers={'User-Agent': 'Mozilla/5.0'},
+            timeout=8,
+        ).text
+        dynamic_token = _extract_ndrc_token(search_html)
+        if dynamic_token:
+            token = dynamic_token
+    except requests.RequestException:
+        pass
+    headers = {
+        'Accept': 'application/json',
+        'Origin': 'https://so.ndrc.gov.cn',
+        'Referer': 'https://so.ndrc.gov.cn/',
+        'User-Agent': 'Mozilla/5.0',
+        'suid': token['suid'],
+    }
+    for page in range(1, 27):
+        data = {
+            'siteCode': 'bm04000007',
+            'tab': 'all',
+            'timestamp': token['timestamp'],
+            'wordToken': token['word_token'],
+            'page': str(page),
+            'pageSize': '20',
+            'qt': '油价',
+            'timeOption': '0',
+            'sort': 'dateDesc',
+            'keyPlace': '1',
+            'fileType': '',
+            'toolsStatus': '1',
+        }
+        try:
+            response = requests.post(NDRC_API_URL, headers=headers, data=data, timeout=8)
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError):
+            _NDRC_OIL_CACHE = {}
+            return _NDRC_OIL_CACHE
+        if payload.get('code') != 0:
+            _NDRC_OIL_CACHE = {}
+            return _NDRC_OIL_CACHE
+        rows = (
+            payload.get('data', {})
+            .get('search', {})
+            .get('searchResult', {})
+            .get('resultList', [])
+        )
+        for row in rows:
+            doc_date = row.get('docDate')
+            if isinstance(doc_date, str) and doc_date.startswith('2026-'):
+                result.setdefault(doc_date, []).append({
+                    'title': row.get('title', ''),
+                    'url': row.get('url', ''),
+                    'description': row.get('myValues', {}).get('QUICKDESCRIPTION', ''),
+                })
+        if rows and rows[-1].get('docDate', '') < '2026-01-01':
+            break
+    _NDRC_OIL_CACHE = result
+    return _NDRC_OIL_CACHE
+
+
 def check_window(window_date):
     date_text = f'{window_date.year}年{window_date.month}月{window_date.day}日'
     queries = [
@@ -143,6 +277,33 @@ def check_window(window_date):
         f'{date_text} 国内成品油价格',
         f'{date_text} 成品油价格不作调整',
     ]
+    official_rows = get_ndrc_oil_announcements().get(window_date.isoformat(), [])
+    if official_rows:
+        official = official_rows[0]
+        if window_date == date(2026, 3, 23):
+            official = next(
+                (
+                    row
+                    for row in official_rows
+                    if '临时调控' in row['title']
+                ),
+                official,
+            )
+        title = official['title']
+        body = official['description']
+        status = _parse_status(title, body)
+        gasoline_change, diesel_change = _parse_official_description(body)
+        if status != 'pending':
+            return {
+                'status': status,
+                'source': '国家发改委官方公告',
+                'announcement_url': official['url'],
+                'announcement_title': title,
+                'effective_time': _parse_effective_time(title, body),
+                'gasoline_change': gasoline_change,
+                'diesel_change': diesel_change,
+                'error': None,
+            }
     try:
         official_candidates = {}
         for query in queries:

@@ -451,15 +451,50 @@ def replace_2027_events(cal, state):
 def add_confirmed_2026_events(cal):
     confirmed = {
         date(2026, 1, 6): 'confirmed_no_adjustment',
+        date(2026, 1, 20): 'confirmed_adjustment',
+        date(2026, 2, 3): 'confirmed_adjustment',
         date(2026, 2, 24): 'confirmed_adjustment',
+        date(2026, 3, 9): 'confirmed_adjustment',
+        date(2026, 3, 23): 'confirmed_temporary_control',
+        date(2026, 4, 7): 'confirmed_temporary_control',
+        date(2026, 4, 21): 'confirmed_adjustment',
         date(2026, 5, 21): 'confirmed_adjustment',
+        date(2026, 5, 8): 'confirmed_adjustment',
         date(2026, 6, 4): 'confirmed_adjustment',
+        date(2026, 6, 18): 'confirmed_adjustment',
+        date(2026, 7, 3): 'confirmed_adjustment',
+        date(2026, 7, 17): 'confirmed_adjustment',
         date(2026, 7, 31): 'confirmed_adjustment',
         date(2026, 8, 14): 'confirmed_adjustment',
         date(2026, 8, 28): 'confirmed_adjustment',
         date(2026, 9, 11): 'confirmed_temporary_control',
+        date(2026, 9, 24): 'confirmed_temporary_control',
+        date(2026, 10, 15): 'confirmed_no_adjustment',
+        date(2026, 10, 29): 'confirmed_temporary_control',
+        date(2026, 11, 12): 'confirmed_adjustment',
         date(2026, 11, 26): 'confirmed_adjustment',
         date(2026, 12, 10): 'confirmed_no_adjustment',
+        date(2026, 12, 24): 'confirmed_adjustment',
+    }
+    amounts = {
+        date(2026, 1, 20): (85.0, 85.0),
+        date(2026, 2, 3): (205.0, 195.0),
+        date(2026, 2, 24): (175.0, 170.0),
+        date(2026, 3, 9): (695.0, 670.0),
+        date(2026, 3, 23): (1160.0, 1115.0),
+        date(2026, 4, 7): (420.0, 400.0),
+        date(2026, 4, 21): (-555.0, -530.0),
+        date(2026, 5, 8): (320.0, 310.0),
+        date(2026, 6, 4): (-525.0, -505.0),
+        date(2026, 6, 18): (-515.0, -495.0),
+        date(2026, 7, 3): (-950.0, -915.0),
+        date(2026, 7, 17): (300.0, 290.0),
+        date(2026, 8, 14): (-230.0, -220.0),
+        date(2026, 9, 11): (260.0, 260.0),
+        date(2026, 9, 24): (395.0, 385.0),
+        date(2026, 10, 29): (345.0, 335.0),
+        date(2026, 11, 12): (-645.0, -625.0),
+        date(2026, 12, 24): (-275.0, -270.0),
     }
     for event in list(cal.walk('VEVENT')):
         dtstart = event['DTSTART'].dt
@@ -484,19 +519,22 @@ def add_confirmed_2026_events(cal):
             sequence = 1
             event_dtstart = event_date + timedelta(days=1)
             event_dtend = event_dtstart + timedelta(days=1)
-            description += '\n汽油实际变化260元/吨\n柴油实际变化260元/吨'
+            gasoline, diesel = amounts.get(event_date, (None, None))
+            if gasoline is not None:
+                description += f'\n汽油实际变化{gasoline}元/吨'
+            if diesel is not None:
+                description += f'\n柴油实际变化{diesel}元/吨'
         else:
             summary = '油价调整（已确认）'
             description = '国家发改委确认本次实际调整'
             sequence = 1
             event_dtstart = event_date + timedelta(days=1)
             event_dtend = event_dtstart + timedelta(days=1)
-            if event_date == date(2026, 2, 24):
-                description += '\n汽油上涨175元/吨\n柴油上涨170元/吨'
-            elif event_date == date(2026, 6, 4):
-                description += '\n汽油下调525元/吨\n柴油下调505元/吨'
-            elif event_date == date(2026, 8, 14):
-                description += '\n汽油下调230元/吨\n柴油下调220元/吨'
+            gasoline, diesel = amounts.get(event_date, (None, None))
+            if gasoline is not None:
+                description += f'\n汽油变化{gasoline}元/吨'
+            if diesel is not None:
+                description += f'\n柴油变化{diesel}元/吨'
         cal.add_component(new_event(
             summary,
             event_dtstart,
