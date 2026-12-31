@@ -27,15 +27,6 @@ def _fetch(url, timeout=8):
     return response.text
 
 
-def _extract_cctv_links(html):
-    links = []
-    for raw_url in re.findall(r'targetpage=(https?[^&]+|https%3A[^&]+)', html):
-        url = unquote(raw_url)
-        if url not in links:
-            links.append(url)
-    return links
-
-
 def _extract_cctv_candidates(html):
     soup = BeautifulSoup(html, 'html.parser')
     candidates = {}
@@ -221,16 +212,7 @@ def merge_official_rows(rows):
         if key in seen:
             continue
         seen.add(key)
-        if '临时调控' in title or '实施调控' in title or '继续实施调控' in title or '再次实施调控' in title:
-            role = 'control_explanation'
-        elif '不作调整' in title:
-            role = 'no_adjustment'
-        elif '按机制调整' in title:
-            role = 'standard_adjustment'
-        elif '国内成品油价格调整' in title or '国内成品油价格下调' in title:
-            role = 'final_adjustment'
-        else:
-            role = 'other'
+        role = classify_official_title(title)
         classified.append({
             'role': role,
             'title': title,
@@ -282,6 +264,18 @@ def merge_official_rows(rows):
         'selected_url': selected['url'],
         'error': None,
     }
+
+
+def classify_official_title(title):
+    if '临时调控' in title or '实施调控' in title or '继续实施调控' in title or '再次实施调控' in title:
+        return 'control_explanation'
+    if '不作调整' in title:
+        return 'no_adjustment'
+    if '按机制调整' in title:
+        return 'standard_adjustment'
+    if '国内成品油价格调整' in title or '国内成品油价格下调' in title:
+        return 'final_adjustment'
+    return 'other'
 
 
 def get_ndrc_oil_announcements():

@@ -18,6 +18,7 @@ from official_announcements import (
     _parse_status,
     _parse_temporary_actual,
     merge_official_rows,
+    classify_official_title,
 )
 
 
@@ -274,6 +275,12 @@ class AnnouncementParserTests(unittest.TestCase):
         self.assertEqual(result['gasoline_change'], 1160.0)
         self.assertEqual(result['diesel_change'], 1115.0)
         self.assertEqual(len(result['official_announcements']), 2)
+
+    def test_official_title_classification(self):
+        self.assertEqual(classify_official_title('国家对成品油价格采取临时调控措施'), 'control_explanation')
+        self.assertEqual(classify_official_title('2026年3月23日国内成品油价格调整'), 'final_adjustment')
+        self.assertEqual(classify_official_title('2026年2月24日国内成品油价格按机制调整'), 'standard_adjustment')
+        self.assertEqual(classify_official_title('2026年10月15日国内成品油价格不作调整'), 'no_adjustment')
 
 
 class FailureSafetyTests(unittest.TestCase):

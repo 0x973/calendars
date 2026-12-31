@@ -11,6 +11,7 @@ import requests
 from official_announcements import (
     check_window,
     get_ndrc_oil_announcements,
+    merge_official_rows,
     _parse_official_description,
 )
 
@@ -46,6 +47,17 @@ def is_supported_workday(current_date):
     if min_supported_year <= current_date.year <= max_supported_year:
         return is_workday(current_date)
     return current_date.weekday() < 5
+
+
+def get_event_date(event):
+    dtstart = event['DTSTART'].dt
+    return dtstart.date() if isinstance(dtstart, datetime) else dtstart
+
+
+def get_window_last_modified(window):
+    if not window.get('last_checked_at'):
+        return None
+    return datetime.fromisoformat(window['last_checked_at'])
 
 
 def get_92oil_price(region_names):
@@ -187,6 +199,7 @@ def new_event(
     sequence=0,
     last_modified=None,
     url=None,
+    status='CONFIRMED',
 ):
     event = Event()
     event.add('uid', uid)
@@ -200,10 +213,7 @@ def new_event(
     event.add('dtstart', dtstart)
     event.add('dtend', dtend)
     event.add('description', description)
-    event.add(
-        'status',
-        'TENTATIVE' if ('预计' in summary or '待核实' in summary) else 'CONFIRMED',
-    )
+    event.add('status', status)
     event.add('transp', 'TRANSPARENT')
     event.add('categories', '油价')
     return event
@@ -216,15 +226,6 @@ def format_liter_change(value):
     if liters < 0:
         return f"下调{-liters:g}元/升"
     return "不变"
-
-
-def format_oil_change(gasoline_change, diesel_change):
-    lines = []
-    if gasoline_change is not None:
-        lines.append(f"92号汽油{format_liter_change(gasoline_change)}")
-    if diesel_change is not None:
-        lines.append(f"0号柴油{format_liter_change(diesel_change)}")
-    return lines
 
 
 def create_oil_price_adjustment_calendar(first_adjustment_date, year):
@@ -257,6 +258,7 @@ def create_oil_price_adjustment_calendar(first_adjustment_date, year):
                 dtend,
                 description,
                 uid=f'oil-adjustment-{current_date:%Y%m%d}@0x973.calendars',
+                status='CONFIRMED',
             )
             cal.add_component(event)
 
@@ -312,8 +314,7 @@ def add_today_oil_price_event(cal, datas, regions, sequence=0):
 
 def remove_events_before(cal, cutoff_date):
     for event in list(cal.walk('VEVENT')):
-        dtstart = event['DTSTART'].dt
-        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        event_date = get_event_date(event)
         if event_date < cutoff_date:
             cal.subcomponents.remove(event)
 
@@ -418,29 +419,17 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         summary = '调价搁浅（已确认）'
         description = f'2027年第{cycle_number}个窗口；官方确认不作调整'
         sequence = 1
-        last_modified = (
-            datetime.fromisoformat(window['last_checked_at'])
-            if window.get('last_checked_at')
-            else None
-        )
+        last_modified = get_window_last_modified(window)
     elif status == 'confirmed_temporary_control':
         summary = '油价临时调控（已确认）'
         description = f'2027年第{cycle_number}个窗口；官方确认临时调控'
         sequence = 1
-        last_modified = (
-            datetime.fromisoformat(window['last_checked_at'])
-            if window.get('last_checked_at')
-            else None
-        )
+        last_modified = get_window_last_modified(window)
     else:
         summary = '油价调整（已确认）'
         description = f'2027年第{cycle_number}个窗口；官方确认实际调整'
         sequence = 1
-        last_modified = (
-            datetime.fromisoformat(window['last_checked_at'])
-            if window.get('last_checked_at')
-            else None
-        )
+        last_modified = get_window_last_modified(window)
         if window.get('effective_time'):
             effective = datetime.fromisoformat(window['effective_time'])
             dtstart = effective.date()
@@ -459,13 +448,13 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         sequence=sequence,
         last_modified=last_modified,
         url=window.get('selected_url') or window.get('announcement_url'),
+        status='TENTATIVE' if status == 'pending' else 'CONFIRMED',
     ))
 
 
 def replace_2027_events(cal, state):
     for event in list(cal.walk('VEVENT')):
-        dtstart = event['DTSTART'].dt
-        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        event_date = get_event_date(event)
         if event_date.year == 2027 and str(event.get('SUMMARY')) == '油价调整':
             cal.subcomponents.remove(event)
     for window in state['windows']:
@@ -526,18 +515,18 @@ def add_confirmed_2026_events(cal):
         date(2026, 12, 24): (-275.0, -270.0),
     }
     official_announcements = get_ndrc_oil_announcements()
+    fallback_status = confirmed
+    fallback_amounts = amounts
     for event in list(cal.walk('VEVENT')):
-        dtstart = event['DTSTART'].dt
-        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        event_date = get_event_date(event)
         if event_date.year != 2026 or str(event.get('SUMMARY')) != '油价调整':
             continue
-        status = confirmed.get(event_date, 'pending')
+        status = fallback_status.get(event_date, 'pending')
         official_rows = official_announcements.get(event_date.isoformat(), [])
-        from official_announcements import merge_official_rows
         merged = merge_official_rows(official_rows)
         official_amounts = (merged['gasoline_change'], merged['diesel_change'])
         if official_amounts[0] is not None:
-            amounts[event_date] = official_amounts
+            fallback_amounts[event_date] = official_amounts
         cal.subcomponents.remove(event)
         event_dtstart = event_date
         event_dtend = event_date + timedelta(days=1)
@@ -555,7 +544,7 @@ def add_confirmed_2026_events(cal):
             sequence = 1
             event_dtstart = event_date + timedelta(days=1)
             event_dtend = event_dtstart + timedelta(days=1)
-            gasoline, diesel = amounts.get(event_date, (None, None))
+            gasoline, diesel = fallback_amounts.get(event_date, (None, None))
             if gasoline is not None:
                 description += f'\n92号汽油实际{format_liter_change(gasoline)}'
             if diesel is not None:
@@ -566,7 +555,7 @@ def add_confirmed_2026_events(cal):
             sequence = 1
             event_dtstart = event_date + timedelta(days=1)
             event_dtend = event_dtstart + timedelta(days=1)
-            gasoline, diesel = amounts.get(event_date, (None, None))
+            gasoline, diesel = fallback_amounts.get(event_date, (None, None))
             if gasoline is not None:
                 description += f'\n92号汽油{format_liter_change(gasoline)}'
             if diesel is not None:
@@ -580,13 +569,13 @@ def add_confirmed_2026_events(cal):
             sequence=sequence,
             last_modified=datetime(2026, event_date.month, event_date.day, tzinfo=TIME_ZONE),
             url=merged['selected_url'],
+            status='TENTATIVE' if status == 'pending' else 'CONFIRMED',
         ))
 
 
 def replace_future_events_with_planned_windows(cal):
     for event in list(cal.walk('VEVENT')):
-        dtstart = event['DTSTART'].dt
-        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        event_date = get_event_date(event)
         if event_date.year > 2027 and str(event.get('SUMMARY')) == '油价调整':
             cal.subcomponents.remove(event)
             dtstart = datetime.combine(event_date, datetime.min.time(), tzinfo=TIME_ZONE).replace(hour=23, minute=59, second=59)
@@ -597,6 +586,7 @@ def replace_future_events_with_planned_windows(cal):
                 event_date + timedelta(days=1),
                 f'{event_date.year}年预计窗口；待官方确认',
                 uid=f'oil-window-{event_date:%Y%m%d}@0x973.calendars',
+                status='TENTATIVE',
             ))
 
 
