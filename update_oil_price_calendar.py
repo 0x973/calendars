@@ -452,8 +452,13 @@ def add_confirmed_2026_events(cal):
     confirmed = {
         date(2026, 1, 6): 'confirmed_no_adjustment',
         date(2026, 2, 24): 'confirmed_adjustment',
+        date(2026, 5, 21): 'confirmed_adjustment',
+        date(2026, 6, 4): 'confirmed_adjustment',
+        date(2026, 7, 31): 'confirmed_adjustment',
         date(2026, 8, 14): 'confirmed_adjustment',
+        date(2026, 8, 28): 'confirmed_adjustment',
         date(2026, 9, 11): 'confirmed_temporary_control',
+        date(2026, 11, 26): 'confirmed_adjustment',
         date(2026, 12, 10): 'confirmed_no_adjustment',
     }
     for event in list(cal.walk('VEVENT')):
@@ -488,6 +493,8 @@ def add_confirmed_2026_events(cal):
             event_dtend = event_dtstart + timedelta(days=1)
             if event_date == date(2026, 2, 24):
                 description += '\n汽油上涨175元/吨\n柴油上涨170元/吨'
+            elif event_date == date(2026, 6, 4):
+                description += '\n汽油下调525元/吨\n柴油下调505元/吨'
             elif event_date == date(2026, 8, 14):
                 description += '\n汽油下调230元/吨\n柴油下调220元/吨'
         cal.add_component(new_event(

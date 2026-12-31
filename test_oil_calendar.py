@@ -120,6 +120,26 @@ class PlannedWindowTests(unittest.TestCase):
         self.assertEqual(str(event['SUMMARY']), '油价调整（已确认）')
         self.assertEqual(event['DTEND'].dt.isoformat(), '2026-02-26')
 
+    def test_confirmed_2026_0604_adjustment_amounts(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2026,
+        )
+        calendar_program.add_confirmed_2026_events(cal)
+        event = next(
+            event
+            for event in cal.walk('VEVENT')
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2026-06-05'
+        )
+        self.assertEqual(str(event['SUMMARY']), '油价调整（已确认）')
+        self.assertIn('汽油下调525元/吨', str(event['DESCRIPTION']))
+        self.assertIn('柴油下调505元/吨', str(event['DESCRIPTION']))
+
 
 class AnnouncementParserTests(unittest.TestCase):
     def test_standard_adjustment_status_and_amounts(self):
