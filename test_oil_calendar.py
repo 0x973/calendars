@@ -279,6 +279,50 @@ class AnnouncementParserTests(unittest.TestCase):
             result = get_ndrc_oil_announcements()
         self.assertIn('2027-01-08', result)
 
+    def test_dynamic_auth_no_falls_back_to_static(self):
+        call_count = {'value': 0}
+
+        def post_response(*args, **kwargs):
+            call_count['value'] += 1
+            if call_count['value'] == 1:
+                payload = {'code': 'AUTH_NO', 'data': None}
+            elif call_count['value'] == 2:
+                payload = {
+                    'code': 0,
+                    'data': {'search': {'searchResult': {'resultList': [{
+                        'docDate': '2027-01-08',
+                        'title': '2027年1月8日国内成品油价格调整',
+                        'url': 'https://www.ndrc.gov.cn/example.html',
+                        'myValues': {'QUICKDESCRIPTION': '自1月8日24时起，国内汽、柴油价格每吨分别上调100元和90元'},
+                    }]}}},
+                }
+            else:
+                payload = {'code': 0, 'data': {'search': {'searchResult': {'resultList': []}}}}
+            return type(
+                'Response',
+                (),
+                {
+                    'raise_for_status': lambda self: None,
+                    'json': lambda self: payload,
+                },
+            )()
+
+        with patch(
+            'official_announcements.requests.post',
+            side_effect=post_response,
+        ), patch(
+            'official_announcements.requests.get',
+            return_value=type(
+                'Response',
+                (),
+                {'text': "initPubProperty('bm04000007','all','油价','',1,20,'1,798,750,310,954'.replace(/,/g, \"\"),'53f0110de5cb73c90e1f31c328d1405a','09d01ff3d341ba04e4f3473c2cd25704',{},'https://sogw.ndrc.gov.cn/apiservice/',1,true,'f3807719cdbeb4c230a96b2b74fac94c')"},
+            )(),
+        ):
+            import official_announcements
+            official_announcements._NDRC_OIL_CACHE = None
+            result = get_ndrc_oil_announcements()
+        self.assertIn('2027-01-08', result)
+
     def test_same_date_control_and_final_merge(self):
         rows = [
             {
