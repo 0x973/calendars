@@ -8,7 +8,11 @@ from icalendar import Calendar, Event
 from chinese_calendar import is_workday
 from chinese_calendar.constants import holidays
 import requests
-from official_announcements import check_window
+from official_announcements import (
+    check_window,
+    get_ndrc_oil_announcements,
+    _parse_official_description,
+)
 
 min_supported_year = min(holidays.keys()).year
 max_supported_year = max(holidays.keys()).year
@@ -496,12 +500,31 @@ def add_confirmed_2026_events(cal):
         date(2026, 11, 12): (-645.0, -625.0),
         date(2026, 12, 24): (-275.0, -270.0),
     }
+    official_announcements = get_ndrc_oil_announcements()
     for event in list(cal.walk('VEVENT')):
         dtstart = event['DTSTART'].dt
         event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
         if event_date.year != 2026 or str(event.get('SUMMARY')) != '油价调整':
             continue
         status = confirmed.get(event_date, 'pending')
+        official_rows = official_announcements.get(event_date.isoformat(), [])
+        official = official_rows[0] if official_rows else None
+        if event_date == date(2026, 3, 23):
+            official = next(
+                (
+                    row
+                    for row in official_rows
+                    if '临时调控' in row['title']
+                ),
+                official,
+            )
+        official_amounts = (
+            _parse_official_description(official['description'])
+            if official
+            else (None, None)
+        )
+        if official_amounts[0] is not None:
+            amounts[event_date] = official_amounts
         cal.subcomponents.remove(event)
         event_dtstart = event_date
         event_dtend = event_date + timedelta(days=1)
@@ -535,6 +558,9 @@ def add_confirmed_2026_events(cal):
                 description += f'\n汽油变化{gasoline}元/吨'
             if diesel is not None:
                 description += f'\n柴油变化{diesel}元/吨'
+        if official:
+            description += f"\n来源：国家发改委官方公告"
+            description += f"\n公告：{official['url']}"
         cal.add_component(new_event(
             summary,
             event_dtstart,

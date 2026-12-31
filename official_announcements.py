@@ -258,13 +258,13 @@ def get_ndrc_oil_announcements():
         )
         for row in rows:
             doc_date = row.get('docDate')
-            if isinstance(doc_date, str) and doc_date.startswith('2026-'):
+            if isinstance(doc_date, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', doc_date):
                 result.setdefault(doc_date, []).append({
                     'title': row.get('title', ''),
                     'url': row.get('url', ''),
                     'description': row.get('myValues', {}).get('QUICKDESCRIPTION', ''),
                 })
-        if rows and rows[-1].get('docDate', '') < '2026-01-01':
+        if rows and rows[-1].get('docDate', '') < '2004-01-01':
             break
     _NDRC_OIL_CACHE = result
     return _NDRC_OIL_CACHE

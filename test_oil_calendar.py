@@ -12,6 +12,7 @@ from icalendar import Calendar, Event
 import update_oil_price_calendar as calendar_program
 from official_announcements import (
     check_window,
+    get_ndrc_oil_announcements,
     _parse_effective_time,
     _parse_standard_changes,
     _parse_status,
@@ -199,6 +200,9 @@ class AnnouncementParserTests(unittest.TestCase):
         with patch(
             'official_announcements._fetch',
             side_effect=requests.RequestException('offline'),
+        ), patch(
+            'official_announcements.get_ndrc_oil_announcements',
+            return_value={},
         ):
             result = check_window(date(2027, 1, 8))
         self.assertEqual(result['status'], 'pending')
@@ -206,6 +210,44 @@ class AnnouncementParserTests(unittest.TestCase):
         self.assertIn('effective_time', result)
         self.assertIn('gasoline_change', result)
         self.assertIn('diesel_change', result)
+
+    def test_ndrc_cache_accepts_future_year(self):
+        with patch(
+            'official_announcements.requests.post',
+            return_value=type(
+                'Response',
+                (),
+                {
+                    'raise_for_status': lambda self: None,
+                    'json': lambda self: {
+                        'code': 0,
+                        'data': {
+                            'search': {
+                                'searchResult': {
+                                    'resultList': [{
+                                        'docDate': '2027-01-08',
+                                        'title': '2027年1月8日国内成品油价格调整',
+                                        'url': 'https://www.ndrc.gov.cn/example.html',
+                                        'myValues': {'QUICKDESCRIPTION': '自1月8日24时起，国内汽、柴油价格每吨分别上调100元和90元'},
+                                    }],
+                                },
+                            },
+                        },
+                    },
+                },
+            )(),
+        ), patch(
+            'official_announcements.requests.get',
+            return_value=type(
+                'Response',
+                (),
+                {'text': ''},
+            )(),
+        ):
+            import official_announcements
+            official_announcements._NDRC_OIL_CACHE = None
+            result = get_ndrc_oil_announcements()
+        self.assertIn('2027-01-08', result)
 
 
 class FailureSafetyTests(unittest.TestCase):
