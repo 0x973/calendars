@@ -3,6 +3,7 @@ name: Update Oil Price Calendar
 on:
   schedule:
     - cron: '0 22 * * *'
+    - cron: '30 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -35,12 +36,16 @@ jobs:
     - name: Update Oil Price Calendar
       run: |
         python update_oil_price_calendar.py
+
+    - name: Run calendar tests
+      run: |
+        python -m unittest test_oil_calendar.py
     
     - name: Commit and push changes
       run: |
         git config --global user.name 'github-actions[bot]'
         git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-        git add oil_price_adjustment.ics
+        git add oil_price_adjustment.ics oil_price_adjustment_state.json
         if git diff --cached --quiet; then
           echo "No calendar changes to commit."
         else

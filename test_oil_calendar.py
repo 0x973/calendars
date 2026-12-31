@@ -1,0 +1,140 @@
+import json
+import tempfile
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from icalendar import Calendar
+
+import update_oil_price_calendar as calendar_program
+from official_announcements import (
+    check_window,
+    _parse_effective_time,
+    _parse_standard_changes,
+    _parse_status,
+    _parse_temporary_actual,
+)
+
+
+EXPECTED_2027_DATES = [
+    '2027-01-08', '2027-01-22',
+    '2027-02-04', '2027-02-25',
+    '2027-03-11', '2027-03-25',
+    '2027-04-09', '2027-04-23',
+    '2027-05-11', '2027-05-25',
+    '2027-06-08', '2027-06-23',
+    '2027-07-07', '2027-07-21',
+    '2027-08-04', '2027-08-18',
+    '2027-09-01', '2027-09-16', '2027-09-29',
+    '2027-10-19',
+    '2027-11-02', '2027-11-16', '2027-11-30',
+    '2027-12-14', '2027-12-28',
+]
+
+
+class PlannedWindowTests(unittest.TestCase):
+    def test_state_contains_expected_2027_dates(self):
+        state = calendar_program.load_state()
+        dates = [window['window_date'] for window in state['windows']]
+        self.assertEqual(dates, EXPECTED_2027_DATES)
+        self.assertEqual(len(dates), 25)
+
+    def test_generated_2027_events_match_expected_dates(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2027,
+        )
+        state = calendar_program.load_state()
+        calendar_program.replace_2027_events(cal, state)
+        dates = [
+            event['DTSTART'].dt.date().isoformat()
+            for event in cal.walk('VEVENT')
+            if event['DTSTART'].dt.year == 2027
+            and str(event['SUMMARY']) == '油价调价窗口（预计）'
+        ]
+        self.assertEqual(dates, EXPECTED_2027_DATES)
+
+    def test_confirmed_status_replaces_pending_event(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2027,
+        )
+        state = calendar_program.load_state()
+        state['windows'][0]['status'] = 'confirmed_no_adjustment'
+        calendar_program.replace_2027_events(cal, state)
+        event = next(
+            event
+            for event in cal.walk('VEVENT')
+            if event['DTSTART'].dt.date().isoformat() == '2027-01-08'
+        )
+        self.assertEqual(str(event['SUMMARY']), '调价搁浅（已确认）')
+
+
+class AnnouncementParserTests(unittest.TestCase):
+    def test_standard_adjustment_status_and_amounts(self):
+        title = '2026年2月24日国内成品油价格按机制调整'
+        body = '据国家发展改革委网站消息，自2月24日24时起，国内汽、柴油价格每吨分别上涨175元和170元'
+        self.assertEqual(_parse_status(title, body), 'confirmed_adjustment')
+        self.assertEqual(_parse_standard_changes(body), (175.0, 170.0))
+        self.assertEqual(
+            _parse_effective_time(title, body),
+            '2026-02-25T00:00:00+08:00',
+        )
+
+    def test_no_adjustment_status(self):
+        title = '2026年1月6日国内成品油价格按机制不作调整'
+        body = '根据《石油价格管理办法》第七条规定，本次汽、柴油价格不作调整'
+        self.assertEqual(_parse_status(title, body), 'confirmed_no_adjustment')
+
+    def test_temporary_control_status_and_actual_change(self):
+        title = '2026年9月11日国家对成品油价格实施调控'
+        body = '在保持现行价格机制框架的基础上，对国内成品油价格采取临时调控措施。调控后实际上调260'
+        self.assertEqual(_parse_status(title, body), 'confirmed_temporary_control')
+        self.assertEqual(_parse_temporary_actual(body), (260.0, 260.0))
+
+    def test_future_pending_result_has_complete_shape(self):
+        result = check_window(date(2027, 1, 8))
+        self.assertEqual(result['status'], 'pending')
+        self.assertIn('announcement_url', result)
+        self.assertIn('effective_time', result)
+        self.assertIn('gasoline_change', result)
+        self.assertIn('diesel_change', result)
+
+
+class FailureSafetyTests(unittest.TestCase):
+    def test_api_failure_preserves_existing_ics(self):
+        original = calendar_program.OUTPUT_FILE
+        with tempfile.TemporaryDirectory() as directory:
+            test_file = Path(directory) / 'oil_price_adjustment.ics'
+            test_file.write_bytes(b'original')
+            calendar_program.OUTPUT_FILE = str(test_file)
+            try:
+                with patch(
+                    'update_oil_price_calendar.get_92oil_price',
+                    side_effect=RuntimeError('API failure'),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        calendar_program.main()
+                self.assertEqual(test_file.read_bytes(), b'original')
+            finally:
+                calendar_program.OUTPUT_FILE = original
+
+    def test_invalid_state_version_fails(self):
+        original = calendar_program.STATE_FILE
+        with tempfile.TemporaryDirectory() as directory:
+            test_file = Path(directory) / 'state.json'
+            test_file.write_text(json.dumps({'version': 2, 'windows': []}), encoding='utf-8')
+            calendar_program.STATE_FILE = str(test_file)
+            try:
+                with self.assertRaises(ValueError):
+                    calendar_program.load_state()
+            finally:
+                calendar_program.STATE_FILE = original
+
+
+if __name__ == '__main__':
+    unittest.main()

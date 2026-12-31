@@ -1,4 +1,5 @@
 import os
+import json
 import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -7,6 +8,7 @@ from icalendar import Calendar, Event
 from chinese_calendar import is_workday
 from chinese_calendar.constants import holidays
 import requests
+from official_announcements import check_window
 
 min_supported_year = min(holidays.keys()).year
 max_supported_year = max(holidays.keys()).year
@@ -21,6 +23,7 @@ API_HEADERS = {
 REGIONS = ['天津市', '河北省', '江苏省', '浙江省']
 DEFAULT_END_YEAR = 2030
 CALENDAR_START_DATE = date(2026, 1, 1)
+STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oil_price_adjustment_state.json')
 
 os.environ['TZ'] = 'Asia/Shanghai'
 time.tzset()
@@ -149,6 +152,129 @@ def remove_events_before(cal, cutoff_date):
             cal.subcomponents.remove(event)
 
 
+def load_state():
+    with open(STATE_FILE, encoding='utf-8') as state_file:
+        state = json.load(state_file)
+    if state.get('version') != 1:
+        raise ValueError('Unsupported state file version')
+    if not isinstance(state.get('windows'), list):
+        raise ValueError('State windows must be a list')
+    required = {
+        'window_date', 'cycle_number', 'status', 'source',
+        'announcement_url', 'announcement_title', 'effective_time',
+        'gasoline_change', 'diesel_change', 'last_checked_at',
+    }
+    allowed_statuses = {
+        'pending', 'confirmed_adjustment',
+        'confirmed_no_adjustment', 'confirmed_temporary_control',
+    }
+    seen_dates = set()
+    for window in state['windows']:
+        if not isinstance(window, dict) or not required.issubset(window):
+            raise ValueError('State window is missing required fields')
+        if window['status'] not in allowed_statuses:
+            raise ValueError(f"Unsupported state status: {window['status']}")
+        window_date = date.fromisoformat(window['window_date'])
+        if window_date in seen_dates:
+            raise ValueError(f"Duplicate state window: {window_date}")
+        seen_dates.add(window_date)
+        if not isinstance(window['cycle_number'], int):
+            raise ValueError('State cycle_number must be an integer')
+    return state
+
+
+def save_state(state):
+    with open(STATE_FILE, 'w', encoding='utf-8') as state_file:
+        json.dump(state, state_file, ensure_ascii=False, indent=2)
+        state_file.write('\n')
+
+
+def update_pending_windows(state, today):
+    changed = False
+    for window in state['windows']:
+        window_date = date.fromisoformat(window['window_date'])
+        if window['status'] != 'pending' or window_date > today:
+            continue
+        result = check_window(window_date)
+        checked_at = datetime.now(TIME_ZONE).isoformat()
+        window['last_checked_at'] = checked_at
+        window.pop('check_error', None)
+        changed = True
+        if result['status'] != 'pending':
+            window.update({
+                'status': result['status'],
+                'source': result['source'],
+                'announcement_url': result['announcement_url'],
+                'announcement_title': result['announcement_title'],
+                'effective_time': result['effective_time'],
+                'gasoline_change': result['gasoline_change'],
+                'diesel_change': result['diesel_change'],
+            })
+            changed = True
+    return changed
+
+
+def add_planned_window_event(cal, window_date, cycle_number, window):
+    status = window['status']
+    dtstart = datetime.combine(window_date, datetime.min.time(), tzinfo=TIME_ZONE).replace(hour=23, minute=59, second=59)
+    dtend = datetime.combine(window_date + timedelta(days=1), datetime.min.time(), tzinfo=TIME_ZONE)
+    if status == 'pending':
+        summary = '油价调价窗口（预计）'
+        description = f'2027年第{cycle_number}个计划调价窗口，等待国家发改委公告确认'
+    elif status == 'confirmed_no_adjustment':
+        summary = '调价搁浅（已确认）'
+        description = f'2027年第{cycle_number}个调价窗口，国家发改委确认不作调整'
+    elif status == 'confirmed_temporary_control':
+        summary = '油价临时调控（已确认）'
+        description = f'2027年第{cycle_number}个调价窗口，国家发改委确认临时调控'
+    else:
+        summary = '油价调整（已确认）'
+        description = f'2027年第{cycle_number}个调价窗口，国家发改委确认实际调整'
+        if window.get('effective_time'):
+            dtstart = datetime.fromisoformat(window['effective_time'])
+            dtend = dtstart + timedelta(seconds=1)
+        if window.get('gasoline_change') is not None:
+            description += f'\n汽油变化{window["gasoline_change"]}元/吨'
+        if window.get('diesel_change') is not None:
+            description += f'\n柴油变化{window["diesel_change"]}元/吨'
+    if window.get('source'):
+        description += f'\n来源：{window["source"]}'
+    if window.get('announcement_url'):
+        description += f'\n公告：{window["announcement_url"]}'
+    cal.add_component(new_event(summary, dtstart, dtend, description))
+
+
+def replace_2027_events(cal, state):
+    for event in list(cal.walk('VEVENT')):
+        dtstart = event['DTSTART'].dt
+        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        if event_date.year == 2027 and str(event.get('SUMMARY')) == '油价调整':
+            cal.subcomponents.remove(event)
+    for window in state['windows']:
+        add_planned_window_event(
+            cal,
+            date.fromisoformat(window['window_date']),
+            window['cycle_number'],
+            window,
+        )
+
+
+def replace_future_events_with_planned_windows(cal):
+    for event in list(cal.walk('VEVENT')):
+        dtstart = event['DTSTART'].dt
+        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        if event_date.year > 2027 and str(event.get('SUMMARY')) == '油价调整':
+            cal.subcomponents.remove(event)
+            dtstart = datetime.combine(event_date, datetime.min.time(), tzinfo=TIME_ZONE).replace(hour=23, minute=59, second=59)
+            dtend = datetime.combine(event_date + timedelta(days=1), datetime.min.time(), tzinfo=TIME_ZONE)
+            cal.add_component(new_event(
+                '油价调价窗口（预计）',
+                dtstart,
+                dtend,
+                f'{event_date.year}年预计调价窗口，等待国家发改委公告确认',
+            ))
+
+
 def main():
     current_year = datetime.now(TIME_ZONE).year
     end_year = int(os.environ.get('CALENDAR_END_YEAR', DEFAULT_END_YEAR))
@@ -158,6 +284,12 @@ def main():
     first_adjustment_date = datetime(2024, 1, 3, tzinfo=TIME_ZONE)
     cal = create_oil_price_adjustment_calendar(first_adjustment_date, year)
     remove_events_before(cal, CALENDAR_START_DATE)
+    state = load_state()
+    today = datetime.now(TIME_ZONE).date()
+    if update_pending_windows(state, today):
+        save_state(state)
+    replace_2027_events(cal, state)
+    replace_future_events_with_planned_windows(cal)
 
     datas = get_92oil_price(REGIONS)
     if datas:

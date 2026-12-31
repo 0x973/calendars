@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "windows": [
+    {"window_date": "2027-01-08", "cycle_number": 1, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-01-22", "cycle_number": 2, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-02-04", "cycle_number": 3, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-02-25", "cycle_number": 4, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-03-11", "cycle_number": 5, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-03-25", "cycle_number": 6, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-04-09", "cycle_number": 7, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-04-23", "cycle_number": 8, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-05-11", "cycle_number": 9, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-05-25", "cycle_number": 10, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-06-08", "cycle_number": 11, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-06-23", "cycle_number": 12, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-07-07", "cycle_number": 13, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-07-21", "cycle_number": 14, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-08-04", "cycle_number": 15, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-08-18", "cycle_number": 16, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-09-01", "cycle_number": 17, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-09-16", "cycle_number": 18, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-09-29", "cycle_number": 19, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-10-19", "cycle_number": 20, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-11-02", "cycle_number": 21, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-11-16", "cycle_number": 22, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-11-30", "cycle_number": 23, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-12-14", "cycle_number": 24, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null},
+    {"window_date": "2027-12-28", "cycle_number": 25, "status": "pending", "source": null, "announcement_url": null, "announcement_title": null, "effective_time": null, "gasoline_change": null, "diesel_change": null, "last_checked_at": null}
+  ]
+}
