@@ -50,7 +50,11 @@ class PlannedWindowTests(unittest.TestCase):
         state = calendar_program.load_state()
         calendar_program.replace_2027_events(cal, state)
         dates = [
-            event['DTSTART'].dt.date().isoformat()
+            (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            )
             for event in cal.walk('VEVENT')
             if event['DTSTART'].dt.year == 2027
             and str(event['SUMMARY']) == '油价调价窗口（预计）'
@@ -69,7 +73,11 @@ class PlannedWindowTests(unittest.TestCase):
         event = next(
             event
             for event in cal.walk('VEVENT')
-            if event['DTSTART'].dt.date().isoformat() == '2027-01-08'
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2027-01-08'
         )
         self.assertEqual(str(event['SUMMARY']), '调价搁浅（已确认）')
 

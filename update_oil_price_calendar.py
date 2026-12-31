@@ -15,12 +15,20 @@ max_supported_year = max(holidays.keys()).year
 TIME_ZONE = ZoneInfo('Asia/Shanghai')
 OUTPUT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oil_price_adjustment.ics')
 API_URL = 'https://v2.xxapi.cn/api/oilPrice'
+SINOPEC_PAGE_URL = 'https://cx.sinopecsales.com/yjkqiantai/core/main'
+SINOPEC_DATA_URL = 'https://cx.sinopecsales.com/yjkqiantai/data'
 API_HEADERS = {
     "Accept": "application/json, text/plain, */*",
     "Sec-Fetch-Site": "same-origin",
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
 }
 REGIONS = ['天津市', '河北省', '江苏省', '浙江省']
+SINOPEC_PROVINCES = {
+    '天津市': '12',
+    '河北省': '13',
+    '江苏省': '32',
+    '浙江省': '33',
+}
 DEFAULT_END_YEAR = 2030
 CALENDAR_START_DATE = date(2026, 1, 1)
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oil_price_adjustment_state.json')
@@ -58,6 +66,9 @@ def get_92oil_price(region_names):
                         result[region] = {
                             'price': item.get('n92'),
                             'priceChange': item.get('n92Change'),
+                            'date': item.get('date'),
+                            'source': '第三方油价接口',
+                            'source_url': API_URL,
                         }
                         break
             missing_regions = [region for region in region_names if region not in result]
@@ -73,11 +84,77 @@ def get_92oil_price(region_names):
             ]
             if invalid_regions:
                 raise ValueError(f"API invalid price fields: {', '.join(invalid_regions)}")
+            dates = {data['date'] for data in result.values()}
+            if len(dates) != 1:
+                raise ValueError('API regions have inconsistent data dates')
+            try:
+                date.fromisoformat(next(iter(dates)))
+            except (TypeError, ValueError) as error:
+                raise ValueError('API data date is invalid') from error
             return result
         except (requests.RequestException, ValueError, KeyError) as error:
             if attempt == 1:
-                raise RuntimeError(f"油价 API 请求失败: {error}") from error
+                try:
+                    return get_sinopec_92oil_price(region_names)
+                except (requests.RequestException, ValueError, KeyError) as fallback_error:
+                    raise RuntimeError(
+                        f"油价 API 请求失败: {error}; 中石化官方备用请求失败: {fallback_error}"
+                    ) from fallback_error
             time.sleep(1)
+
+
+def get_sinopec_92oil_price(region_names):
+    session = requests.Session()
+    session.headers.update({
+        'User-Agent': 'Mozilla/5.0',
+        'Accept': 'application/json,text/plain,*/*',
+        'Referer': SINOPEC_PAGE_URL,
+    })
+    result = {}
+    for region in region_names:
+        province_id = SINOPEC_PROVINCES.get(region)
+        if province_id is None:
+            raise ValueError(f"Unknown Sinopec province: {region}")
+        session.cookies.clear()
+        switch_response = session.post(
+            f'{SINOPEC_DATA_URL}/switchProvince',
+            json={'provinceId': province_id},
+            timeout=8,
+        )
+        switch_response.raise_for_status()
+        response = session.get(f'{SINOPEC_DATA_URL}/initMainData', timeout=8)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError('Sinopec response is not an object')
+        data = payload.get('data', {})
+        province_data = data.get('provinceData')
+        province_check = data.get('provinceCheck', {})
+        if not isinstance(province_data, dict):
+            raise ValueError(f"Sinopec missing province data: {region}")
+        if province_check.get('PROVINCE_NAME') not in ('天津', '河北', '江苏', '浙江'):
+            raise ValueError(f"Sinopec province mismatch: {region}")
+        price = province_data.get('GAS_92')
+        change = province_data.get('GAS_92_STATUS')
+        start_date = province_data.get('START_DATE')
+        if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
+            raise ValueError(f"Sinopec invalid 92 price: {region}")
+        if not isinstance(change, (int, float)) or isinstance(change, bool):
+            raise ValueError(f"Sinopec invalid 92 change: {region}")
+        if not isinstance(start_date, str):
+            raise ValueError(f"Sinopec missing start date: {region}")
+        try:
+            effective_date = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S').date() + timedelta(days=1)
+        except ValueError as error:
+            raise ValueError(f"Sinopec invalid start date: {region}") from error
+        result[region] = {
+            'price': price,
+            'priceChange': change,
+            'date': effective_date.isoformat(),
+            'source': '中石化官方油价页面',
+            'source_url': SINOPEC_PAGE_URL,
+        }
+    return result
 
 def add_workdays(start_date, workdays):
     current_date = start_date
@@ -90,18 +167,39 @@ def add_workdays(start_date, workdays):
                 
     return current_date
 
-def new_event(summary, dtstart, dtend, description):
+def new_event(
+    summary,
+    dtstart,
+    dtend,
+    description,
+    uid,
+    sequence=0,
+    last_modified=None,
+):
     event = Event()
+    event.add('uid', uid)
+    event.add('dtstamp', datetime(2024, 1, 1, tzinfo=TIME_ZONE))
+    event.add('sequence', sequence)
+    if last_modified:
+        event.add('last-modified', last_modified)
     event.add('summary', summary)
     event.add('dtstart', dtstart)
     event.add('dtend', dtend)
     event.add('description', description)
+    event.add('status', 'CONFIRMED')
+    event.add('transp', 'TRANSPARENT')
+    event.add('categories', '油价')
     return event
 
 def create_oil_price_adjustment_calendar(first_adjustment_date, year):
     cal = Calendar()
-    cal.add('prodid', '-//Oil Price Adjustment Calendar//example.com//')
+    cal.add('prodid', '-//0x973//China Oil Price Calendar//ZH')
     cal.add('version', '2.0')
+    cal.add('method', 'PUBLISH')
+    cal.add('calscale', 'GREGORIAN')
+    cal.add('x-wr-calname', '中国油价日历')
+    cal.add('x-wr-timezone', 'Asia/Shanghai')
+    cal.add('x-published-ttl', 'PT1H')
 
     current_date = first_adjustment_date
     adjustment_count = 0
@@ -117,7 +215,13 @@ def create_oil_price_adjustment_calendar(first_adjustment_date, year):
             description = f'这是今年第{adjustment_count}次油价调整'
             dtstart = current_date.replace(hour=23, minute=59, second=59)
             dtend = (current_date + timedelta(days=1)).replace(hour=0, minute=0, second=0)
-            event = new_event('油价调整', dtstart, dtend, description)
+            event = new_event(
+                '油价调整',
+                dtstart,
+                dtend,
+                description,
+                uid=f'oil-adjustment-{current_date:%Y%m%d}@0x973.calendars',
+            )
             cal.add_component(event)
 
             current_date = add_workdays(current_date, 10)
@@ -127,8 +231,23 @@ def create_oil_price_adjustment_calendar(first_adjustment_date, year):
     return cal
 
 def add_today_oil_price_event(cal, datas, regions):
-    dtstart = datetime.now(TIME_ZONE).date()
+    today = datetime.now(TIME_ZONE).date()
+    dtstart = today
     dtend = dtstart + timedelta(days=1)
+    data_dates = {
+        datas[region].get('date')
+        for region in regions
+        if datas.get(region)
+    }
+    if len(data_dates) != 1:
+        raise ValueError('Oil price regions have inconsistent data dates')
+    data_date = date.fromisoformat(next(iter(data_dates)))
+    if data_date > today:
+        raise ValueError('Oil price data date is in the future')
+    if data_date == today:
+        summary = '今日油价'
+    else:
+        summary = f'最新油价（数据日期 {data_date.isoformat()}）'
     lines = []
     for region in regions:
         data = datas.get(region)
@@ -139,8 +258,18 @@ def add_today_oil_price_event(cal, datas, regions):
                 f"{region}92号汽油{data['price']}元/升，"
                 f"较上次调整{data['priceChange']}元/升"
             )
+    lines.append(f"数据日期：{data_date.isoformat()}")
+    lines.append(f"数据来源：{datas[regions[0]].get('source', '未知')}")
+    lines.append(f"来源链接：{datas[regions[0]].get('source_url', '')}")
     description = "\n".join(lines)
-    event = new_event('今日油价', dtstart, dtend, description)
+    event = new_event(
+        summary,
+        dtstart,
+        dtend,
+        description,
+        uid=f'oil-price-{today:%Y%m%d}@0x973.calendars',
+        last_modified=datetime.now(TIME_ZONE),
+    )
     cal.add_component(event)
 
 
@@ -216,20 +345,40 @@ def update_pending_windows(state, today):
 
 def add_planned_window_event(cal, window_date, cycle_number, window):
     status = window['status']
-    dtstart = datetime.combine(window_date, datetime.min.time(), tzinfo=TIME_ZONE).replace(hour=23, minute=59, second=59)
-    dtend = datetime.combine(window_date + timedelta(days=1), datetime.min.time(), tzinfo=TIME_ZONE)
+    dtstart = window_date
+    dtend = window_date + timedelta(days=1)
+    sequence = 0
+    last_modified = None
     if status == 'pending':
         summary = '油价调价窗口（预计）'
         description = f'2027年第{cycle_number}个计划调价窗口，等待国家发改委公告确认'
     elif status == 'confirmed_no_adjustment':
         summary = '调价搁浅（已确认）'
         description = f'2027年第{cycle_number}个调价窗口，国家发改委确认不作调整'
+        sequence = 1
+        last_modified = (
+            datetime.fromisoformat(window['last_checked_at'])
+            if window.get('last_checked_at')
+            else None
+        )
     elif status == 'confirmed_temporary_control':
         summary = '油价临时调控（已确认）'
         description = f'2027年第{cycle_number}个调价窗口，国家发改委确认临时调控'
+        sequence = 1
+        last_modified = (
+            datetime.fromisoformat(window['last_checked_at'])
+            if window.get('last_checked_at')
+            else None
+        )
     else:
         summary = '油价调整（已确认）'
         description = f'2027年第{cycle_number}个调价窗口，国家发改委确认实际调整'
+        sequence = 1
+        last_modified = (
+            datetime.fromisoformat(window['last_checked_at'])
+            if window.get('last_checked_at')
+            else None
+        )
         if window.get('effective_time'):
             dtstart = datetime.fromisoformat(window['effective_time'])
             dtend = dtstart + timedelta(seconds=1)
@@ -241,7 +390,16 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
         description += f'\n来源：{window["source"]}'
     if window.get('announcement_url'):
         description += f'\n公告：{window["announcement_url"]}'
-    cal.add_component(new_event(summary, dtstart, dtend, description))
+    uid = f'oil-window-{window_date:%Y%m%d}@0x973.calendars'
+    cal.add_component(new_event(
+        summary,
+        dtstart,
+        dtend,
+        description,
+        uid=uid,
+        sequence=sequence,
+        last_modified=last_modified,
+    ))
 
 
 def replace_2027_events(cal, state):
@@ -269,9 +427,10 @@ def replace_future_events_with_planned_windows(cal):
             dtend = datetime.combine(event_date + timedelta(days=1), datetime.min.time(), tzinfo=TIME_ZONE)
             cal.add_component(new_event(
                 '油价调价窗口（预计）',
-                dtstart,
-                dtend,
+                event_date,
+                event_date + timedelta(days=1),
                 f'{event_date.year}年预计调价窗口，等待国家发改委公告确认',
+                uid=f'oil-window-{event_date:%Y%m%d}@0x973.calendars',
             ))
 
 
