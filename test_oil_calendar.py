@@ -323,6 +323,12 @@ class AnnouncementParserTests(unittest.TestCase):
             result = get_ndrc_oil_announcements()
         self.assertEqual(result, {})
 
+    def test_no_static_ndrc_token_constants(self):
+        import official_announcements
+        self.assertFalse(hasattr(official_announcements, 'NDRC_WORD_TOKEN'))
+        self.assertFalse(hasattr(official_announcements, 'NDRC_SUID'))
+        self.assertFalse(hasattr(official_announcements, 'NDRC_TIMESTAMP'))
+
     def test_same_date_control_and_final_merge(self):
         rows = [
             {

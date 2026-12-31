@@ -10,9 +10,6 @@ CCTV_SEARCH_URL = 'https://search.cctv.com/search.php'
 NDRC_SEARCH_URL = 'https://search.ndrc.gov.cn/s'
 NDRC_API_URL = 'https://sogw.ndrc.gov.cn/apiservice/s'
 NDRC_SEARCH_PAGE_URL = 'https://so.ndrc.gov.cn/s?q=1&database=&siteCode=bm04000007&qt=%E6%B2%B9%E4%BB%B7&ssl=1'
-NDRC_WORD_TOKEN = 'ca4fe767210de6e014288386945094d7'
-NDRC_SUID = '5342582767ca4cfb074c4af4d54583d3'
-NDRC_TIMESTAMP = '1798750208437'
 CCTV_HEADERS = {
     'User-Agent': 'Mozilla/5.0',
     'Accept': 'text/html,application/xhtml+xml',
@@ -352,8 +349,6 @@ def get_ndrc_oil_announcements():
         if rows and rows[-1].get('docDate', '') < '2004-01-01':
             break
     _NDRC_OIL_CACHE = result
-    return _NDRC_OIL_CACHE
-    _NDRC_OIL_CACHE = {}
     return _NDRC_OIL_CACHE
 
 
