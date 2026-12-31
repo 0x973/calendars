@@ -169,6 +169,34 @@ class PlannedWindowTests(unittest.TestCase):
         self.assertIn('92号汽油实际上涨1.16元/升', str(event['DESCRIPTION']))
         self.assertIn('0号柴油实际上涨1.115元/升', str(event['DESCRIPTION']))
 
+    def test_official_status_overrides_2026_fallback(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2026,
+        )
+        official_rows = {
+            '2026-01-20': [{
+                'title': '2026年1月20日国内成品油价格不作调整',
+                'url': 'https://ndrc/no-adjustment',
+                'description': '本次汽、柴油价格不作调整',
+            }],
+        }
+        with patch(
+            'update_oil_price_calendar.get_ndrc_oil_announcements',
+            return_value=official_rows,
+        ):
+            calendar_program.add_confirmed_2026_events(cal)
+        event = next(
+            event
+            for event in cal.walk('VEVENT')
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2026-01-20'
+        )
+        self.assertEqual(str(event['SUMMARY']), '调价搁浅（已确认）')
 
 class AnnouncementParserTests(unittest.TestCase):
     def test_standard_adjustment_status_and_amounts(self):

@@ -521,12 +521,16 @@ def add_confirmed_2026_events(cal):
         event_date = get_event_date(event)
         if event_date.year != 2026 or str(event.get('SUMMARY')) != '油价调整':
             continue
-        status = fallback_status.get(event_date, 'pending')
         official_rows = official_announcements.get(event_date.isoformat(), [])
         merged = merge_official_rows(official_rows)
         official_amounts = (merged['gasoline_change'], merged['diesel_change'])
         if official_amounts[0] is not None:
             fallback_amounts[event_date] = official_amounts
+        status = (
+            merged['status']
+            if merged['status'] != 'pending'
+            else fallback_status.get(event_date, 'pending')
+        )
         cal.subcomponents.remove(event)
         event_dtstart = event_date
         event_dtend = event_date + timedelta(days=1)
