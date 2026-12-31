@@ -16,7 +16,7 @@ CCTV_HEADERS = {
 def _fetch(url, timeout=8):
     response = requests.get(url, headers=CCTV_HEADERS, timeout=timeout)
     response.raise_for_status()
-    response.encoding = 'utf-8'
+    response.encoding = response.apparent_encoding or 'utf-8'
     return response.text
 
 
@@ -157,11 +157,14 @@ def check_window(window_date):
         if not candidates:
             candidates = {}
         for query in queries:
-            search_url = f'{CCTV_SEARCH_URL}?qtext={quote(query)}&type=web'
-            search_html = _fetch(search_url)
-            cctv_candidates = _extract_cctv_candidates(search_html)
-            candidates.update(cctv_candidates)
-            candidate_is_official.update({link: False for link in cctv_candidates})
+            try:
+                search_url = f'{CCTV_SEARCH_URL}?qtext={quote(query)}&type=web'
+                search_html = _fetch(search_url)
+                cctv_candidates = _extract_cctv_candidates(search_html)
+                candidates.update(cctv_candidates)
+                candidate_is_official.update({link: False for link in cctv_candidates})
+            except requests.RequestException:
+                continue
         links = list(candidates)
     except requests.RequestException:
         return {
@@ -208,10 +211,13 @@ def check_window(window_date):
         status = _parse_status(title, combined_body)
         if status == 'pending':
             continue
+        prediction_words = ('预计', '或将', '可能', '概率', '预测')
+        is_prediction = any(word in text for word in prediction_words)
         is_cctv_authoritative = (
             status != 'pending'
             and '国内成品油价格' in text
             and exact_date
+            and not is_prediction
         )
         if not is_ndrc_source and not is_temporary_control_title and not is_cctv_authoritative:
             continue

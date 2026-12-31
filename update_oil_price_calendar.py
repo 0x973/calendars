@@ -133,7 +133,13 @@ def get_sinopec_92oil_price(region_names):
         province_check = data.get('provinceCheck', {})
         if not isinstance(province_data, dict):
             raise ValueError(f"Sinopec missing province data: {region}")
-        if province_check.get('PROVINCE_NAME') not in ('天津', '河北', '江苏', '浙江'):
+        expected_province = {
+            '天津市': '天津',
+            '河北省': '河北',
+            '江苏省': '江苏',
+            '浙江省': '浙江',
+        }[region]
+        if province_check.get('PROVINCE_NAME') != expected_province:
             raise ValueError(f"Sinopec province mismatch: {region}")
         price = province_data.get('GAS_92')
         change = province_data.get('GAS_92_STATUS')
@@ -187,7 +193,10 @@ def new_event(
     event.add('dtstart', dtstart)
     event.add('dtend', dtend)
     event.add('description', description)
-    event.add('status', 'CONFIRMED')
+    event.add(
+        'status',
+        'TENTATIVE' if ('预计' in summary or '待核实' in summary) else 'CONFIRMED',
+    )
     event.add('transp', 'TRANSPARENT')
     event.add('categories', '油价')
     return event
@@ -231,7 +240,7 @@ def create_oil_price_adjustment_calendar(first_adjustment_date, year):
 
     return cal
 
-def add_today_oil_price_event(cal, datas, regions):
+def add_today_oil_price_event(cal, datas, regions, sequence=0):
     today = datetime.now(TIME_ZONE).date()
     dtstart = today
     dtend = dtstart + timedelta(days=1)
@@ -263,14 +272,13 @@ def add_today_oil_price_event(cal, datas, regions):
     lines.append(f"数据来源：{datas[regions[0]].get('source', '未知')}")
     lines.append(f"来源链接：{datas[regions[0]].get('source_url', '')}")
     description = "\n".join(lines)
-    data_sequence = (data_date - date(2026, 1, 1)).days
     event = new_event(
         summary,
         dtstart,
         dtend,
         description,
         uid=f'oil-price-{today:%Y%m%d}@0x973.calendars',
-        sequence=data_sequence,
+        sequence=sequence,
         last_modified=datetime.combine(data_date, datetime.min.time(), tzinfo=TIME_ZONE),
     )
     cal.add_component(event)
@@ -291,6 +299,8 @@ def load_state():
         raise ValueError('Unsupported state file version')
     if not isinstance(state.get('windows'), list):
         raise ValueError('State windows must be a list')
+    if not isinstance(state.setdefault('oil_price_revisions', {}), dict):
+        raise ValueError('State oil_price_revisions must be an object')
     required = {
         'window_date', 'cycle_number', 'status', 'source',
         'announcement_url', 'announcement_title', 'effective_time',
@@ -321,6 +331,19 @@ def save_state(state):
         state_file.write('\n')
 
 
+def get_oil_price_revision(state, uid, fingerprint):
+    revisions = state['oil_price_revisions']
+    current = revisions.get(uid)
+    if current is None:
+        revisions[uid] = {'revision': 0, 'fingerprint': fingerprint}
+        return 0, True
+    if current.get('fingerprint') != fingerprint:
+        current['revision'] = current.get('revision', 0) + 1
+        current['fingerprint'] = fingerprint
+        return current.get('revision', 0), True
+    return current.get('revision', 0), False
+
+
 def update_pending_windows(state, today):
     changed = False
     for window in state['windows']:
@@ -329,6 +352,10 @@ def update_pending_windows(state, today):
             continue
         result = check_window(window_date)
         checked_at = datetime.now(TIME_ZONE).isoformat()
+        if result['status'] == 'pending':
+            window['last_checked_at'] = checked_at
+            window.pop('check_error', None)
+            continue
         window['last_checked_at'] = checked_at
         window.pop('check_error', None)
         changed = True
@@ -383,8 +410,9 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
             else None
         )
         if window.get('effective_time'):
-            dtstart = datetime.fromisoformat(window['effective_time'])
-            dtend = dtstart + timedelta(seconds=1)
+            effective = datetime.fromisoformat(window['effective_time'])
+            dtstart = effective.date()
+            dtend = dtstart + timedelta(days=1)
         if window.get('gasoline_change') is not None:
             description += f'\n汽油变化{window["gasoline_change"]}元/吨'
         if window.get('diesel_change') is not None:
@@ -420,6 +448,59 @@ def replace_2027_events(cal, state):
         )
 
 
+def add_confirmed_2026_events(cal):
+    confirmed = {
+        date(2026, 1, 6): 'confirmed_no_adjustment',
+        date(2026, 2, 24): 'confirmed_adjustment',
+        date(2026, 8, 14): 'confirmed_adjustment',
+        date(2026, 9, 11): 'confirmed_temporary_control',
+        date(2026, 12, 10): 'confirmed_no_adjustment',
+    }
+    for event in list(cal.walk('VEVENT')):
+        dtstart = event['DTSTART'].dt
+        event_date = dtstart.date() if isinstance(dtstart, datetime) else dtstart
+        if event_date.year != 2026 or str(event.get('SUMMARY')) != '油价调整':
+            continue
+        status = confirmed.get(event_date, 'pending')
+        cal.subcomponents.remove(event)
+        event_dtstart = event_date
+        event_dtend = event_date + timedelta(days=1)
+        if status == 'pending':
+            summary = '油价调价窗口（待核实）'
+            description = '该窗口的官方公告尚未核实，不能确认是否实际调整'
+            sequence = 0
+        elif status == 'confirmed_no_adjustment':
+            summary = '调价搁浅（已确认）'
+            description = '国家发改委确认本次汽油、柴油不作调整'
+            sequence = 1
+        elif status == 'confirmed_temporary_control':
+            summary = '油价临时调控（已确认）'
+            description = '国家发改委确认本次临时调控'
+            sequence = 1
+            event_dtstart = event_date + timedelta(days=1)
+            event_dtend = event_dtstart + timedelta(days=1)
+            description += '\n汽油实际变化260元/吨\n柴油实际变化260元/吨'
+        else:
+            summary = '油价调整（已确认）'
+            description = '国家发改委确认本次实际调整'
+            sequence = 1
+            event_dtstart = event_date + timedelta(days=1)
+            event_dtend = event_dtstart + timedelta(days=1)
+            if event_date == date(2026, 2, 24):
+                description += '\n汽油上涨175元/吨\n柴油上涨170元/吨'
+            elif event_date == date(2026, 8, 14):
+                description += '\n汽油下调230元/吨\n柴油下调220元/吨'
+        cal.add_component(new_event(
+            summary,
+            event_dtstart,
+            event_dtend,
+            description,
+            uid=f'oil-adjustment-{event_date:%Y%m%d}@0x973.calendars',
+            sequence=sequence,
+            last_modified=datetime(2026, event_date.month, event_date.day, tzinfo=TIME_ZONE),
+        ))
+
+
 def replace_future_events_with_planned_windows(cal):
     for event in list(cal.walk('VEVENT')):
         dtstart = event['DTSTART'].dt
@@ -451,11 +532,19 @@ def main():
     if update_pending_windows(state, today):
         save_state(state)
     replace_2027_events(cal, state)
+    add_confirmed_2026_events(cal)
     replace_future_events_with_planned_windows(cal)
 
     datas = get_92oil_price(REGIONS)
     if datas:
-        add_today_oil_price_event(cal, datas, REGIONS)
+        today = datetime.now(TIME_ZONE).date()
+        data_date = date.fromisoformat(datas[REGIONS[0]]['date'])
+        fingerprint = json.dumps(datas, ensure_ascii=False, sort_keys=True)
+        uid = f'oil-price-{today:%Y%m%d}@0x973.calendars'
+        revision, revision_changed = get_oil_price_revision(state, uid, fingerprint)
+        if revision_changed:
+            save_state(state)
+        add_today_oil_price_event(cal, datas, REGIONS, sequence=revision)
 
     if year > max_supported_year:
         print(

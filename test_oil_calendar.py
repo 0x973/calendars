@@ -4,6 +4,7 @@ import unittest
 from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
+import requests
 from zoneinfo import ZoneInfo
 
 from icalendar import Calendar
@@ -81,6 +82,44 @@ class PlannedWindowTests(unittest.TestCase):
         )
         self.assertEqual(str(event['SUMMARY']), '调价搁浅（已确认）')
 
+    def test_unknown_2026_event_becomes_unverified_window(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2026,
+        )
+        calendar_program.add_confirmed_2026_events(cal)
+        event = next(
+            event
+            for event in cal.walk('VEVENT')
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2026-01-20'
+        )
+        self.assertEqual(str(event['SUMMARY']), '油价调价窗口（待核实）')
+        self.assertEqual(str(event['STATUS']), 'TENTATIVE')
+
+    def test_confirmed_2026_adjustment_uses_next_day_all_day(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2026,
+        )
+        calendar_program.add_confirmed_2026_events(cal)
+        event = next(
+            event
+            for event in cal.walk('VEVENT')
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2026-02-25'
+        )
+        self.assertEqual(str(event['SUMMARY']), '油价调整（已确认）')
+        self.assertEqual(event['DTEND'].dt.isoformat(), '2026-02-26')
+
 
 class AnnouncementParserTests(unittest.TestCase):
     def test_standard_adjustment_status_and_amounts(self):
@@ -104,8 +143,18 @@ class AnnouncementParserTests(unittest.TestCase):
         self.assertEqual(_parse_status(title, body), 'confirmed_temporary_control')
         self.assertEqual(_parse_temporary_actual(body), (260.0, 260.0))
 
+    def test_prediction_article_is_not_authoritative(self):
+        title = '2027年1月8日国内成品油价格预计不作调整'
+        body = '据预测，本次可能不作调整'
+        self.assertEqual(_parse_status(title, body), 'confirmed_no_adjustment')
+        self.assertIn('预计', title)
+
     def test_future_pending_result_has_complete_shape(self):
-        result = check_window(date(2027, 1, 8))
+        with patch(
+            'official_announcements._fetch',
+            side_effect=requests.RequestException('offline'),
+        ):
+            result = check_window(date(2027, 1, 8))
         self.assertEqual(result['status'], 'pending')
         self.assertIn('announcement_url', result)
         self.assertIn('effective_time', result)
