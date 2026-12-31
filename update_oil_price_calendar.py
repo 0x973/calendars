@@ -208,6 +208,25 @@ def new_event(
     event.add('categories', '油价')
     return event
 
+
+def format_liter_change(value):
+    liters = value / 1000
+    if liters > 0:
+        return f"上涨{liters:g}元/升"
+    if liters < 0:
+        return f"下调{-liters:g}元/升"
+    return "不变"
+
+
+def format_oil_change(gasoline_change, diesel_change):
+    lines = []
+    if gasoline_change is not None:
+        lines.append(f"92号汽油{format_liter_change(gasoline_change)}")
+    if diesel_change is not None:
+        lines.append(f"0号柴油{format_liter_change(diesel_change)}")
+    return lines
+
+
 def create_oil_price_adjustment_calendar(first_adjustment_date, year):
     cal = Calendar()
     cal.add('prodid', '-//0x973//China Oil Price Calendar//ZH')
@@ -421,9 +440,9 @@ def add_planned_window_event(cal, window_date, cycle_number, window):
             dtstart = effective.date()
             dtend = dtstart + timedelta(days=1)
         if window.get('gasoline_change') is not None:
-            description += f'\n汽油{window["gasoline_change"]:+g}元/吨'
+            description += f'\n92号汽油{format_liter_change(window["gasoline_change"])}'
         if window.get('diesel_change') is not None:
-            description += f'\n柴油{window["diesel_change"]:+g}元/吨'
+            description += f'\n0号柴油{format_liter_change(window["diesel_change"])}'
     uid = f'oil-window-{window_date:%Y%m%d}@0x973.calendars'
     cal.add_component(new_event(
         summary,
@@ -544,9 +563,9 @@ def add_confirmed_2026_events(cal):
             event_dtend = event_dtstart + timedelta(days=1)
             gasoline, diesel = amounts.get(event_date, (None, None))
             if gasoline is not None:
-                description += f'\n汽油实际{gasoline:+g}元/吨'
+                description += f'\n92号汽油实际{format_liter_change(gasoline)}'
             if diesel is not None:
-                description += f'\n柴油实际{diesel:+g}元/吨'
+                description += f'\n0号柴油实际{format_liter_change(diesel)}'
         else:
             summary = '油价调整（已确认）'
             description = '官方确认实际调整'
@@ -555,9 +574,9 @@ def add_confirmed_2026_events(cal):
             event_dtend = event_dtstart + timedelta(days=1)
             gasoline, diesel = amounts.get(event_date, (None, None))
             if gasoline is not None:
-                description += f'\n汽油{gasoline:+g}元/吨'
+                description += f'\n92号汽油{format_liter_change(gasoline)}'
             if diesel is not None:
-                description += f'\n柴油{diesel:+g}元/吨'
+                description += f'\n0号柴油{format_liter_change(diesel)}'
         cal.add_component(new_event(
             summary,
             event_dtstart,
