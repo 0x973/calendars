@@ -263,13 +263,15 @@ def add_today_oil_price_event(cal, datas, regions):
     lines.append(f"数据来源：{datas[regions[0]].get('source', '未知')}")
     lines.append(f"来源链接：{datas[regions[0]].get('source_url', '')}")
     description = "\n".join(lines)
+    data_sequence = (data_date - date(2026, 1, 1)).days
     event = new_event(
         summary,
         dtstart,
         dtend,
         description,
         uid=f'oil-price-{today:%Y%m%d}@0x973.calendars',
-        last_modified=datetime.now(TIME_ZONE),
+        sequence=data_sequence,
+        last_modified=datetime.combine(data_date, datetime.min.time(), tzinfo=TIME_ZONE),
     )
     cal.add_component(event)
 
