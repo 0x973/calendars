@@ -288,12 +288,7 @@ def get_ndrc_oil_announcements():
     if _NDRC_OIL_CACHE is not None:
         return _NDRC_OIL_CACHE
     result = {}
-    static_token = {
-        'timestamp': NDRC_TIMESTAMP,
-        'word_token': NDRC_WORD_TOKEN,
-        'suid': NDRC_SUID,
-    }
-    token = static_token
+    token = None
     try:
         search_html = requests.get(
             NDRC_SEARCH_PAGE_URL,
@@ -301,69 +296,63 @@ def get_ndrc_oil_announcements():
             timeout=8,
         ).text
         dynamic_token = _extract_ndrc_token(search_html)
-        if dynamic_token:
-            token = dynamic_token
+        token = dynamic_token
     except requests.RequestException:
         pass
-    token_candidates = [token]
-    if token != static_token:
-        token_candidates.append(static_token)
-    for token_candidate in token_candidates:
-        headers = {
-            'Accept': 'application/json',
-            'Origin': 'https://so.ndrc.gov.cn',
-            'Referer': 'https://so.ndrc.gov.cn/',
-            'User-Agent': 'Mozilla/5.0',
-            'suid': token_candidate['suid'],
+    if not token:
+        _NDRC_OIL_CACHE = {}
+        return _NDRC_OIL_CACHE
+    headers = {
+        'Accept': 'application/json',
+        'Origin': 'https://so.ndrc.gov.cn',
+        'Referer': 'https://so.ndrc.gov.cn/',
+        'User-Agent': 'Mozilla/5.0',
+        'suid': token['suid'],
+    }
+    result = {}
+    for page in range(1, 27):
+        data = {
+            'siteCode': 'bm04000007',
+            'tab': 'all',
+            'timestamp': token['timestamp'],
+            'wordToken': token['word_token'],
+            'page': str(page),
+            'pageSize': '20',
+            'qt': '油价',
+            'timeOption': '0',
+            'sort': 'dateDesc',
+            'keyPlace': '1',
+            'fileType': '',
+            'toolsStatus': '1',
         }
-        candidate_result = {}
-        auth_failed = False
-        for page in range(1, 27):
-            data = {
-                'siteCode': 'bm04000007',
-                'tab': 'all',
-                'timestamp': token_candidate['timestamp'],
-                'wordToken': token_candidate['word_token'],
-                'page': str(page),
-                'pageSize': '20',
-                'qt': '油价',
-                'timeOption': '0',
-                'sort': 'dateDesc',
-                'keyPlace': '1',
-                'fileType': '',
-                'toolsStatus': '1',
-            }
-            try:
-                response = requests.post(NDRC_API_URL, headers=headers, data=data, timeout=8)
-                response.raise_for_status()
-                payload = response.json()
-            except (requests.RequestException, ValueError):
-                break
-            if payload.get('code') != 0:
-                auth_failed = payload.get('code') == 'AUTH_NO'
-                break
-            rows = (
-                payload.get('data', {})
-                .get('search', {})
-                .get('searchResult', {})
-                .get('resultList', [])
-            )
-            for row in rows:
-                doc_date = row.get('docDate')
-                if isinstance(doc_date, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', doc_date):
-                    candidate_result.setdefault(doc_date, []).append({
-                        'title': row.get('title', ''),
-                        'url': row.get('url', ''),
-                        'description': row.get('myValues', {}).get('QUICKDESCRIPTION', ''),
-                    })
-            if rows and rows[-1].get('docDate', '') < '2004-01-01':
-                break
-        else:
-            _NDRC_OIL_CACHE = candidate_result
+        try:
+            response = requests.post(NDRC_API_URL, headers=headers, data=data, timeout=8)
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError):
+            _NDRC_OIL_CACHE = {}
             return _NDRC_OIL_CACHE
-        if candidate_result and not auth_failed:
-            _NDRC_OIL_CACHE = candidate_result
+        if payload.get('code') != 0:
+            _NDRC_OIL_CACHE = {}
             return _NDRC_OIL_CACHE
+        rows = (
+            payload.get('data', {})
+            .get('search', {})
+            .get('searchResult', {})
+            .get('resultList', [])
+        )
+        for row in rows:
+            doc_date = row.get('docDate')
+            if isinstance(doc_date, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', doc_date):
+                result.setdefault(doc_date, []).append({
+                    'title': row.get('title', ''),
+                    'url': row.get('url', ''),
+                    'description': row.get('myValues', {}).get('QUICKDESCRIPTION', ''),
+                })
+        if rows and rows[-1].get('docDate', '') < '2004-01-01':
+            break
+    _NDRC_OIL_CACHE = result
+    return _NDRC_OIL_CACHE
     _NDRC_OIL_CACHE = {}
     return _NDRC_OIL_CACHE
 

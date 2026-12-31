@@ -271,7 +271,7 @@ class AnnouncementParserTests(unittest.TestCase):
             return_value=type(
                 'Response',
                 (),
-                {'text': ''},
+                {'text': "initPubProperty('bm04000007','all','油价','',1,20,'1,798,750,310,954'.replace(/,/g, \"\"),'53f0110de5cb73c90e1f31c328d1405a','09d01ff3d341ba04e4f3473c2cd25704',{},'https://sogw.ndrc.gov.cn/apiservice/',1,true,'f3807719cdbeb4c230a96b2b74fac94c')"},
             )(),
         ):
             import official_announcements
@@ -279,7 +279,7 @@ class AnnouncementParserTests(unittest.TestCase):
             result = get_ndrc_oil_announcements()
         self.assertIn('2027-01-08', result)
 
-    def test_dynamic_auth_no_falls_back_to_static(self):
+    def test_dynamic_auth_no_returns_empty(self):
         call_count = {'value': 0}
 
         def post_response(*args, **kwargs):
@@ -321,7 +321,7 @@ class AnnouncementParserTests(unittest.TestCase):
             import official_announcements
             official_announcements._NDRC_OIL_CACHE = None
             result = get_ndrc_oil_announcements()
-        self.assertIn('2027-01-08', result)
+        self.assertEqual(result, {})
 
     def test_same_date_control_and_final_merge(self):
         rows = [
