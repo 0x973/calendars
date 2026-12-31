@@ -1,0 +1,70 @@
+name: Roll Forward Chinese Calendar
+
+on:
+  schedule:
+    - cron: '0 16 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-oil-price-calendar
+  cancel-in-progress: false
+
+jobs:
+  roll-forward:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Shanghai
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install update checker dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install packaging
+
+    - name: Check chinesecalendar update
+      id: check
+      run: |
+        python scripts/check_chinesecalendar_update.py \
+          --requirements requirements.txt \
+          --output "$GITHUB_OUTPUT"
+
+    - name: Install rolled-forward dependencies
+      if: steps.check.outputs.updated == 'true'
+      run: |
+        pip install -r requirements.txt
+
+    - name: Generate next-year calendar
+      if: steps.check.outputs.updated == 'true'
+      run: |
+        CALENDAR_END_YEAR=${{ steps.check.outputs.next_year }} \
+        REQUIRE_HOLIDAY_DATA=1 \
+        python update_oil_price_calendar.py
+
+    - name: Run calendar tests
+      if: steps.check.outputs.updated == 'true'
+      run: |
+        python -m unittest test_oil_calendar.py
+
+    - name: Commit and push rolled-forward calendar
+      if: steps.check.outputs.updated == 'true'
+      run: |
+        git config --global user.name 'github-actions[bot]'
+        git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+        git add requirements.txt oil_price_adjustment.ics oil_price_adjustment_state.json
+        if git diff --cached --quiet; then
+          echo "No roll-forward changes to commit."
+        else
+          git commit -m "Roll forward Chinese calendar"
+          git push origin HEAD:refs/heads/${GITHUB_REF_NAME}
+        fi

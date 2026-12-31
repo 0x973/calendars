@@ -327,24 +327,34 @@ def get_ndrc_oil_announcements():
             response.raise_for_status()
             payload = response.json()
         except (requests.RequestException, ValueError):
-            _NDRC_OIL_CACHE = {}
+            _NDRC_OIL_CACHE = result
             return _NDRC_OIL_CACHE
-        if payload.get('code') != 0:
-            _NDRC_OIL_CACHE = {}
+        if not isinstance(payload, dict) or payload.get('code') != 0:
+            _NDRC_OIL_CACHE = result
             return _NDRC_OIL_CACHE
-        rows = (
-            payload.get('data', {})
-            .get('search', {})
-            .get('searchResult', {})
-            .get('resultList', [])
-        )
+        data = payload.get('data')
+        search = data.get('search') if isinstance(data, dict) else None
+        search_result = search.get('searchResult') if isinstance(search, dict) else None
+        result_list = search_result.get('resultList') if isinstance(search_result, dict) else None
+        if not isinstance(result_list, list):
+            _NDRC_OIL_CACHE = result
+            return _NDRC_OIL_CACHE
+        rows = result_list
         for row in rows:
+            if not isinstance(row, dict):
+                continue
             doc_date = row.get('docDate')
             if isinstance(doc_date, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', doc_date):
+                my_values = row.get('myValues')
+                description = (
+                    my_values.get('QUICKDESCRIPTION', '')
+                    if isinstance(my_values, dict)
+                    else ''
+                )
                 result.setdefault(doc_date, []).append({
                     'title': row.get('title', ''),
                     'url': row.get('url', ''),
-                    'description': row.get('myValues', {}).get('QUICKDESCRIPTION', ''),
+                    'description': description,
                 })
         if rows and rows[-1].get('docDate', '') < '2004-01-01':
             break
@@ -364,14 +374,16 @@ def check_window(window_date):
         merged = merge_official_rows(official_rows)
         if merged['status'] != 'pending':
             return merged
+    official_candidates = {}
+    failed_searches = set()
     try:
-        official_candidates = {}
         for query in queries:
             search_url = f'{NDRC_SEARCH_URL}?qt={quote(query)}'
             try:
                 search_html = _fetch(search_url)
                 official_candidates.update(_extract_ndrc_candidates(search_html))
             except requests.RequestException:
+                failed_searches.add('国家发改委搜索')
                 continue
         candidates = official_candidates
         candidate_is_official = {link: True for link in candidates}
@@ -385,19 +397,15 @@ def check_window(window_date):
                 candidates.update(cctv_candidates)
                 candidate_is_official.update({link: False for link in cctv_candidates})
             except requests.RequestException:
+                failed_searches.add('央视网搜索')
                 continue
         links = list(candidates)
     except requests.RequestException:
-        return {
-            'status': 'pending',
-            'source': None,
-            'announcement_url': None,
-            'announcement_title': None,
-            'effective_time': None,
-            'gasoline_change': None,
-            'diesel_change': None,
-            'error': 'CCTV search unavailable',
-        }
+        failed_searches.add('搜索服务')
+
+    error = None
+    if not links and failed_searches:
+        error = f"{'、'.join(sorted(failed_searches))}不可用"
 
     for link in links:
         snippet = candidates[link]
@@ -465,7 +473,7 @@ def check_window(window_date):
             'effective_time': _parse_effective_time(title, combined_body),
             'gasoline_change': gasoline_change,
             'diesel_change': diesel_change,
-            'error': None,
+            'error': error,
         }
     return {
         'status': 'pending',
@@ -475,5 +483,5 @@ def check_window(window_date):
         'effective_time': None,
         'gasoline_change': None,
         'diesel_change': None,
-        'error': None,
+        'error': error,
     }

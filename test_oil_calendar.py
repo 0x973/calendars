@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import date, datetime
@@ -39,9 +40,33 @@ EXPECTED_2027_DATES = [
 
 
 class PlannedWindowTests(unittest.TestCase):
+    def test_published_end_year_comes_from_state(self):
+        state = calendar_program.load_state()
+        state['windows'] = [
+            window for window in state['windows']
+            if window['window_date'].startswith('2027-')
+        ]
+        state['windows'].append({
+            'window_date': '2028-01-11',
+            'cycle_number': 1,
+            'status': 'pending',
+            'source': None,
+            'announcement_url': None,
+            'announcement_title': None,
+            'effective_time': None,
+            'gasoline_change': None,
+            'diesel_change': None,
+            'last_checked_at': None,
+        })
+        self.assertEqual(calendar_program.get_published_end_year(state), 2028)
+
     def test_state_contains_expected_2027_dates(self):
         state = calendar_program.load_state()
-        dates = [window['window_date'] for window in state['windows']]
+        dates = [
+            window['window_date']
+            for window in state['windows']
+            if window['window_date'].startswith('2027-')
+        ]
         self.assertEqual(dates, EXPECTED_2027_DATES)
         self.assertEqual(len(dates), 25)
 
@@ -52,7 +77,7 @@ class PlannedWindowTests(unittest.TestCase):
             2027,
         )
         state = calendar_program.load_state()
-        calendar_program.replace_2027_events(cal, state)
+        calendar_program.replace_state_windows(cal, state, 2027)
         dates = [
             (
                 event['DTSTART'].dt.isoformat()
@@ -73,7 +98,7 @@ class PlannedWindowTests(unittest.TestCase):
         )
         state = calendar_program.load_state()
         state['windows'][0]['status'] = 'confirmed_no_adjustment'
-        calendar_program.replace_2027_events(cal, state)
+        calendar_program.replace_state_windows(cal, state, 2027)
         event = next(
             event
             for event in cal.walk('VEVENT')
@@ -329,6 +354,48 @@ class AnnouncementParserTests(unittest.TestCase):
         self.assertFalse(hasattr(official_announcements, 'NDRC_SUID'))
         self.assertFalse(hasattr(official_announcements, 'NDRC_TIMESTAMP'))
 
+    def test_partial_ndrc_pages_preserve_successful_rows(self):
+        call_count = {'value': 0}
+
+        def post_response(*args, **kwargs):
+            call_count['value'] += 1
+            if call_count['value'] == 1:
+                payload = {
+                    'code': 0,
+                    'data': {'search': {'searchResult': {'resultList': [{
+                        'docDate': '2027-01-08',
+                        'title': '2027年1月8日国内成品油价格调整',
+                        'url': 'https://www.ndrc.gov.cn/example.html',
+                        'myValues': {'QUICKDESCRIPTION': '自1月8日24时起，国内汽、柴油价格每吨分别上调100元和90元'},
+                    }]}}},
+                }
+            else:
+                payload = {'code': 'AUTH_NO', 'data': None}
+            return type(
+                'Response',
+                (),
+                {
+                    'raise_for_status': lambda self: None,
+                    'json': lambda self: payload,
+                },
+            )()
+
+        with patch(
+            'official_announcements.requests.post',
+            side_effect=post_response,
+        ), patch(
+            'official_announcements.requests.get',
+            return_value=type(
+                'Response',
+                (),
+                {'text': "initPubProperty('bm04000007','all','油价','',1,20,'1,798,750,310,954'.replace(/,/g, \"\"),'53f0110de5cb73c90e1f31c328d1405a','09d01ff3d341ba04e4f3473c2cd25704',{},'https://sogw.ndrc.gov.cn/apiservice/',1,true,'f3807719cdbeb4c230a96b2b74fac94c')"},
+            )(),
+        ):
+            import official_announcements
+            official_announcements._NDRC_OIL_CACHE = None
+            result = get_ndrc_oil_announcements()
+        self.assertIn('2027-01-08', result)
+
     def test_same_date_control_and_final_merge(self):
         rows = [
             {
@@ -362,6 +429,137 @@ class AnnouncementParserTests(unittest.TestCase):
 
 
 class FailureSafetyTests(unittest.TestCase):
+    def test_require_holiday_data_fails_for_unsupported_year(self):
+        with patch.dict(
+            os.environ,
+            {
+                'CALENDAR_END_YEAR': '2028',
+                'REQUIRE_HOLIDAY_DATA': '1',
+            },
+        ), patch(
+            'update_oil_price_calendar.max_supported_year',
+            2027,
+        ), self.assertRaises(ValueError):
+            calendar_program.main()
+
+    def test_future_windows_enter_confirmation_cycle(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        cal = calendar_program.create_oil_price_adjustment_calendar(
+            datetime(2024, 1, 3, tzinfo=zone),
+            2028,
+        )
+        state = calendar_program.load_state()
+        state['windows'] = [
+            window for window in state['windows']
+            if window['window_date'].startswith('2027-')
+        ]
+        changed = calendar_program.ensure_future_windows(state, cal, 2028)
+        self.assertTrue(changed)
+        future_windows = [
+            window for window in state['windows']
+            if date.fromisoformat(window['window_date']).year == 2028
+        ]
+        self.assertEqual(len(future_windows), 26)
+        with patch(
+            'update_oil_price_calendar.check_window',
+            return_value={
+                'status': 'confirmed_adjustment',
+                'source': '国家发改委官方公告',
+                'announcement_url': 'https://ndrc/example',
+                'announcement_title': '2028年1月11日国内成品油价格调整',
+                'effective_time': '2028-01-12T00:00:00+08:00',
+                'gasoline_change': 100.0,
+                'diesel_change': 90.0,
+                'official_announcements': [],
+                'selected_url': 'https://ndrc/example',
+                'error': None,
+            },
+        ):
+            calendar_program.update_pending_windows(state, date(2028, 1, 11))
+        confirmed = next(
+            window for window in state['windows']
+            if window['window_date'] == '2028-01-11'
+        )
+        self.assertEqual(confirmed['status'], 'confirmed_adjustment')
+        calendar_program.replace_state_windows(cal, state, 2028)
+        event = next(
+            event for event in cal.walk('VEVENT')
+            if (
+                event['DTSTART'].dt.isoformat()
+                if isinstance(event['DTSTART'].dt, date)
+                else event['DTSTART'].dt.date().isoformat()
+            ) == '2028-01-12'
+            and str(event['SUMMARY']) == '油价调整（已确认）'
+        )
+        self.assertEqual(str(event['STATUS']), 'CONFIRMED')
+
+    def test_pending_check_error_is_saved(self):
+        state = calendar_program.load_state()
+        window = next(
+            window for window in state['windows']
+            if window['window_date'] == '2027-01-08'
+        )
+        window['last_checked_at'] = None
+        window.pop('check_error', None)
+        with patch(
+            'update_oil_price_calendar.check_window',
+            return_value={
+                'status': 'pending',
+                'source': None,
+                'announcement_url': None,
+                'announcement_title': None,
+                'effective_time': None,
+                'gasoline_change': None,
+                'diesel_change': None,
+                'error': 'CCTV search unavailable',
+            },
+        ):
+            changed = calendar_program.update_pending_windows(state, date(2027, 1, 8))
+        self.assertTrue(changed)
+        self.assertEqual(window['check_error'], 'CCTV search unavailable')
+        self.assertIsNotNone(window['last_checked_at'])
+
+    def test_event_dtstamp_is_current_time(self):
+        event = calendar_program.new_event(
+            'test',
+            date(2028, 1, 1),
+            date(2028, 1, 2),
+            'test',
+            'test@0x973.calendars',
+        )
+        self.assertGreater(event['DTSTAMP'].dt.year, 2024)
+
+    def test_event_dtstamp_is_stable_by_uid(self):
+        state = calendar_program.load_state()
+        state['event_dtstamps'] = {}
+        cal = Calendar()
+        event = calendar_program.new_event(
+            'test',
+            date(2028, 1, 1),
+            date(2028, 1, 2),
+            'test',
+            'stable@0x973.calendars',
+        )
+        cal.add_component(event)
+        calendar_program.ensure_event_dtstamps(state, cal)
+        first = state['event_dtstamps']['stable@0x973.calendars']
+        event['DTSTAMP'].dt = datetime(2024, 1, 1, tzinfo=ZoneInfo('Asia/Shanghai'))
+        calendar_program.ensure_event_dtstamps(state, cal)
+        self.assertEqual(state['event_dtstamps']['stable@0x973.calendars'], first)
+        self.assertEqual(event['DTSTAMP'].dt.isoformat(), datetime.fromisoformat(first).isoformat())
+
+    def test_all_search_failures_return_error(self):
+        with patch(
+            'official_announcements._fetch',
+            side_effect=requests.RequestException('offline'),
+        ), patch(
+            'official_announcements.get_ndrc_oil_announcements',
+            return_value={},
+        ):
+            result = check_window(date(2027, 1, 8))
+        self.assertEqual(result['status'], 'pending')
+        self.assertIn('国家发改委搜索', result['error'])
+        self.assertIn('央视网搜索', result['error'])
     def test_api_failure_preserves_existing_ics(self):
         original = calendar_program.OUTPUT_FILE
         with tempfile.TemporaryDirectory() as directory:
